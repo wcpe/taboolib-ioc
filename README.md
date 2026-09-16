@@ -29,8 +29,6 @@
   - [7. 作用域与懒加载](#7-作用域与懒加载)
   - [8. AOP 切面编程](#8-aop-切面编程)
     - [编译期织入（`weaving(true)`）](#编译期织入weavingtrue)
-- [未开启织入（默认）](#未开启织入默认)
-- [开启 weaving(true) 后](#开启-weavingtrue-后)
   - [9. 条件装配](#9-条件装配)
   - [10. 线程作用域与可刷新作用域](#10-线程作用域与可刷新作用域)
   - [11. @Configuration + @Bean](#11-configuration--bean)
@@ -56,8 +54,6 @@
   - [端到端起服验证（mc-testkit）](#端到端起服验证mc-testkit)
 - [基准与压力测试](#基准与压力测试)
   - [怎么跑](#怎么跑)
-- [① 手动：控制台或游戏内执行（权限 taboolib.ioc.bench），命令立即返回、测试跑在独立线程](#①-手动控制台或游戏内执行权限-taboolibiocbench命令立即返回测试跑在独立线程)
-- [② 全自动（CI / 脚本）：环境变量或 -D 系统属性](#②-全自动ci--脚本环境变量或--d-系统属性)
   - [实测结果](#实测结果)
     - [1. 单线程稳态吞吐（预热 + 3 轮取最优）](#1-单线程稳态吞吐预热--3-轮取最优)
     - [2. 并发扩展性（`getBean(Class)`）](#2-并发扩展性getbeanclass)
@@ -129,6 +125,9 @@
 
 使用 TabooLib 的 `taboo()` 方法将 IoC 容器打包到插件内：
 
+<details>
+<summary><b>代码</b> · <code>kotlin</code> · 12 行</summary>
+
 ```kotlin
 repositories {
     maven("https://maven.wcpe.top/repository/maven-public/")
@@ -144,11 +143,16 @@ taboolib {
 }
 ```
 
+</details>
+
 > **重要**：必须使用 `taboo()` 而非 `compileOnly()`，否则运行时找不到类。同时务必配置 `relocate` 重定向包名。
 
 ## 快速开始
 
 ### 1. 定义组件
+
+<details>
+<summary><b>代码</b> · <code>kotlin</code> · 24 行</summary>
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.annotation.Repository
@@ -177,7 +181,12 @@ class TextFormatter {
 }
 ```
 
+</details>
+
 ### 2. 使用依赖注入
+
+<details>
+<summary><b>代码</b> · <code>kotlin</code> · 23 行</summary>
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.annotation.Service
@@ -205,12 +214,15 @@ class OrderService {
 }
 ```
 
+</details>
+
 ### 3. 名称限定注入
 
-当同一接口有多个实现时，使用 `@Named` 或 `@Resource` 指定具体实现：
-
 <details>
-<summary>展开代码（kotlin，36 行）</summary>
+<summary><b>展开</b> · 当同一接口有多个实现时，使用 <code>@Named</code> 或 <code>@Resource</code>…</summary>
+
+
+当同一接口有多个实现时，使用 `@Named` 或 `@Resource` 指定具体实现：
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.annotation.Component
@@ -256,7 +268,8 @@ class PaymentService {
 ### 4. 生命周期回调
 
 <details>
-<summary>展开代码（kotlin，23 行）</summary>
+<summary><b>代码</b> · <code>kotlin</code> · 23 行</summary>
+
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.annotation.Service
@@ -289,7 +302,8 @@ class LifecycleService {
 ### 5. 从容器获取 Bean
 
 <details>
-<summary>展开代码（kotlin，19 行）</summary>
+<summary><b>代码</b> · <code>kotlin</code> · 19 行</summary>
+
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.bean.BeanContainer
@@ -317,10 +331,11 @@ BeanContainer.registerBean("manualValue", MyCustomObject("data"))
 
 #### Kotlin 扩展方法
 
-更简洁的 Bean 获取方式：
-
 <details>
-<summary>展开代码（kotlin，15 行）</summary>
+<summary><b>展开</b> · 更简洁的 Bean 获取方式</summary>
+
+
+更简洁的 Bean 获取方式：
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.bean.bean
@@ -345,7 +360,8 @@ val allGateways = beans<PaymentGateway>()
 ### 6. Kotlin object / companion object 注入
 
 <details>
-<summary>展开代码（kotlin，34 行）</summary>
+<summary><b>展开</b> · 说明：<code>object</code> 和 <code>companion object</code> 中带…</summary>
+
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.annotation.Inject
@@ -384,14 +400,15 @@ class AnotherPlugin {
 }
 ```
 
-</details>
-
 > 说明：`object` 和 `companion object` 中带 `@Inject`/`@Resource` 的字段均在 ENABLE -90 阶段自动注入，无需手动操作。
+
+</details>
 
 ### 7. 作用域与懒加载
 
 <details>
-<summary>展开代码（kotlin，23 行）</summary>
+<summary><b>代码</b> · <code>kotlin</code> · 23 行</summary>
+
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.annotation.Service
@@ -423,10 +440,11 @@ class ConversationService
 
 ### 8. AOP 切面编程
 
-使用 `@Aspect` 定义切面，通过 `@Before`、`@After`、`@Around` 拦截方法调用：
-
 <details>
-<summary>展开代码（kotlin，36 行）</summary>
+<summary><b>展开</b> · 使用 <code>@Aspect</code> 定义切面，通过 <code>@Before</code>、<code>@After</code>…</summary>
+
+
+使用 `@Aspect` 定义切面，通过 `@Before`、`@After`、`@Around` 拦截方法调用：
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.annotation.*
@@ -467,8 +485,6 @@ class LoggingAspect {
 }
 ```
 
-</details>
-
 选择哪种方式拦截：
 
 | 方式 | 适用 | 说明 |
@@ -478,7 +494,13 @@ class LoggingAspect {
 | **`@WrapWith`** | 少量高频切点 | 你自己写装饰器，容器自动包装，**零额外开销** |
 | **编译期织入**（`weaving(true)`） | **具体类**、追求零代理开销 | 构建期改写方法体，不创建代理；需要一个插件版本支持该开关 |
 
+</details>
+
 #### 编译期织入（`weaving(true)`）
+
+<details>
+<summary><b>展开</b> · JDK 动态代理要求目标实现接口；CGLIB…</summary>
+
 
 JDK 动态代理要求目标实现接口；CGLIB 式子类代理在本容器里也不划算（Bean 走构造器注入、JDK 没有 Objenesis ⇒ 生成子类需要无参构造器，且开销与 JDK 代理同量级）。因此「**具体类也能被切**」的解法是构建期字节码织入：
 
@@ -547,12 +569,15 @@ public synthetic String greet$ioc$original(String name) { /* 原方法体原样�
 >
 > 从本版本起，切面命中**未实现接口的具体类**时不再静默返回 `null`：`@Lazy` 具体类回退会补齐 `required` 语义并抛出与普通 `@Inject` 一致的异常；若目标类型因代理而类型不匹配，会给出「`@Lazy` 仅支持接口类型」的明确指引。此外，切点表达式非法只跳过该条通知并告警，不再冒泡导致插件 `enable` 失败；切点仅命中 `static` 方法时也会告警（JDK 代理只承载接口实例方法）。
 
+</details>
+
 ### 9. 条件装配
 
-根据运行时条件决定是否注册 Bean：
-
 <details>
-<summary>展开代码（kotlin，31 行）</summary>
+<summary><b>展开</b> · 根据运行时条件决定是否注册 Bean</summary>
+
+
+根据运行时条件决定是否注册 Bean：
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.annotation.*
@@ -588,16 +613,17 @@ class ProductionCondition : Condition {
 class ProductionOnlyService
 ```
 
-</details>
-
 条件评估分两阶段：
 1. 扫描时：`@ConditionalOnClass`、`@ConditionalOnMissingClass`、`@ConditionalOnProperty`、`@Conditional`
 2. 注册后：`@ConditionalOnBean`、`@ConditionalOnMissingBean`（依赖已注册的 Bean 信息）
 
+</details>
+
 ### 10. 线程作用域与可刷新作用域
 
 <details>
-<summary>展开代码（kotlin，28 行）</summary>
+<summary><b>代码</b> · <code>kotlin</code> · 28 行</summary>
+
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.annotation.*
@@ -635,7 +661,8 @@ fun example() {
 ### 11. @Configuration + @Bean
 
 <details>
-<summary>展开代码（kotlin，24 行）</summary>
+<summary><b>代码</b> · <code>kotlin</code> · 24 行</summary>
+
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.annotation.*
@@ -669,7 +696,8 @@ class DatabaseConfig {
 ### 12. @PropertySource 配置文件
 
 <details>
-<summary>展开代码（kotlin，20 行）</summary>
+<summary><b>代码</b> · <code>kotlin</code> · 20 行</summary>
+
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.annotation.*
@@ -699,7 +727,8 @@ class AppInfo {
 ### 13. BeanPostProcessor 扩展
 
 <details>
-<summary>展开代码（kotlin，10 行）</summary>
+<summary><b>代码</b> · <code>kotlin</code> · 10 行</summary>
+
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.annotation.Component
@@ -719,7 +748,8 @@ class AuditPostProcessor : BeanPostProcessor {
 ### 14. @DependsOn 初始化顺序
 
 <details>
-<summary>展开代码（kotlin，14 行）</summary>
+<summary><b>代码</b> · <code>kotlin</code> · 14 行</summary>
+
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.annotation.*
@@ -743,7 +773,8 @@ class UserDao {
 ### 15. @Inject(required = false) 可选注入
 
 <details>
-<summary>展开代码（kotlin，10 行）</summary>
+<summary><b>代码</b> · <code>kotlin</code> · 10 行</summary>
+
 
 ```kotlin
 import top.wcpe.yourplugin.ioc.annotation.*
@@ -762,10 +793,11 @@ class PluginFeature {
 
 ## 完整示例
 
-以下是一个完整的插件示例，展示所有核心功能：
-
 <details>
-<summary>展开代码（kotlin，65 行）</summary>
+<summary><b>展开</b> · 以下是一个完整的插件示例，展示所有核心功能</summary>
+
+
+以下是一个完整的插件示例，展示所有核心功能：
 
 ```kotlin
 import taboolib.common.LifeCycle
@@ -860,6 +892,10 @@ BeanContainer.registerBean("manualValue", ManualValue("ok"))
 
 ## 示例插件
 
+<details>
+<summary><b>展开</b> · 示例插件已经覆盖全部公开能力，并在 <code>ACTIVE</code>…</summary>
+
+
 示例插件已经覆盖全部公开能力，并在 `ACTIVE` 启动时统一输出验证结果。
 
 覆盖内容：
@@ -891,9 +927,6 @@ BeanContainer.registerBean("manualValue", ManualValue("ok"))
 
 预期启动日志包含：
 
-<details>
-<summary>展开代码（text，15 行）</summary>
-
 ```text
 Taboolib IoC Example Plugin 启动
 constructorInjection=ioc-ready
@@ -912,15 +945,19 @@ fieldCircularInjection=left->right|right->left
 constructorCycleDetection=exampleConstructorCycleLeft -> exampleConstructorCycleRight -> exampleConstructorCycleLeft
 ```
 
-</details>
-
 关闭插件时还会看到：
 
 ```text
 ExampleReportService 销毁前回调
 ```
 
+</details>
+
 ## 编译期静态诊断
+
+<details>
+<summary><b>展开</b> · 配合 <code>top.wcpe.taboolib.ioc</code> Gradle 插件…</summary>
+
 
 配合 `top.wcpe.taboolib.ioc` Gradle 插件，本容器可在**编译期**对注入点与切面做静态校验，把运行时才会暴露的问题提前拦在构建阶段。除既有的缺失 Bean、类型不兼容、多 `@Primary` 等规则外，本版本新增 **AOP 静态诊断规则组**：
 
@@ -932,6 +969,8 @@ ExampleReportService 销毁前回调
 - `advice-signature-invalid`：`@Around` 通知签名非法（ERROR），`@AfterReturning` / `@AfterThrowing` 签名非法（WARNING）
 
 插件用法与完整规则清单见 [taboolib-ioc-gradle-plugin](https://github.com/wcpe/taboolib-ioc-gradle-plugin)。
+
+</details>
 
 ## 使用建议
 
@@ -946,10 +985,11 @@ IoC 容器的一大优势是让业务组件可以脱离 Bukkit/TabooLib 运行�
 
 ### 配置测试依赖
 
-如果你只是在仓库内部写测试，可以继续直接依赖 `taboolib-ioc-core` 的普通测试源码；如果你希望把这套测试能力稳定提供给外部使用，建议直接依赖新模块 `taboolib-ioc-test`：
-
 <details>
-<summary>展开代码（kotlin，16 行）</summary>
+<summary><b>展开</b> · 如果你只是在仓库内部写测试，可以继续直接依赖…</summary>
+
+
+如果你只是在仓库内部写测试，可以继续直接依赖 `taboolib-ioc-core` 的普通测试源码；如果你希望把这套测试能力稳定提供给外部使用，建议直接依赖新模块 `taboolib-ioc-test`：
 
 ```kotlin
 dependencies {
@@ -974,6 +1014,10 @@ tasks.withType<Test> {
 
 ### IocTestContext 测试上下文
 
+<details>
+<summary><b>展开</b> · <code>IocTestContext</code> 是一个不依赖 <code>BeanContainer</code>…</summary>
+
+
 `IocTestContext` 是一个不依赖 `BeanContainer` 单例的独立容器；在新模块里它会作为稳定测试能力一起发布，每个测试方法创建自己的实例，互不干扰：
 
 ```kotlin
@@ -986,7 +1030,13 @@ ctx.initialize()                           // 初始化容器
 val service = ctx.getBean(UserService::class.java)  // 获取 Bean
 ```
 
+</details>
+
 ### TabooLibIocTest 全链路引导（推荐）
+
+<details>
+<summary><b>展开</b> · <code>@TabooLibIocTest</code> 会在测试启动时模拟 Bukkit…</summary>
+
 
 `@TabooLibIocTest` 会在测试启动时模拟 Bukkit 生命周期主链路：
 
@@ -996,9 +1046,6 @@ val service = ctx.getBean(UserService::class.java)  // 获取 Bean
 默认不会触发 PrimitiveLoader 自动下载，测试优先使用 Gradle 缓存中的依赖。若你确实需要对齐原始加载器链路，再显式开启：`enablePrimitiveBootstrap = true`。
 
 如果需要可观测日志，打开 `observable = true`：
-
-<details>
-<summary>展开代码（kotlin，12 行）</summary>
 
 ```kotlin
 @TabooLibIocTest(
@@ -1015,9 +1062,9 @@ class DemoTest {
 }
 ```
 
-</details>
-
 更完整的测试支持说明见 [docs/testing.md](docs/testing.md)。
+
+</details>
 
 ### 测试用例示例
 
@@ -1046,7 +1093,8 @@ class DemoTest {
 #### 示例：构造函数注入测试
 
 <details>
-<summary>展开代码（kotlin，12 行）</summary>
+<summary><b>代码</b> · <code>kotlin</code> · 12 行</summary>
+
 
 ```kotlin
 @Test
@@ -1068,7 +1116,8 @@ fun `构造函数注入 - Service 通过构造函数获取 Repository 依赖`() 
 #### 示例：@Named 多实现选择测试
 
 <details>
-<summary>展开代码（kotlin，14 行）</summary>
+<summary><b>代码</b> · <code>kotlin</code> · 14 行</summary>
+
 
 ```kotlin
 @Test
@@ -1092,7 +1141,8 @@ fun `Named限定注入 - 同一接口多个实现时按名称选择`() {
 #### 示例：Prototype 作用域测试
 
 <details>
-<summary>展开代码（kotlin，14 行）</summary>
+<summary><b>代码</b> · <code>kotlin</code> · 14 行</summary>
+
 
 ```kotlin
 @Test
@@ -1116,7 +1166,8 @@ fun `Prototype作用域 - 每次获取都创建新实例`() {
 #### 示例：字段循环依赖测试
 
 <details>
-<summary>展开代码（kotlin，13 行）</summary>
+<summary><b>展开</b> · 完整测试代码见：`taboolib-ioc-example/src/test/kotlin/to…</summary>
+
 
 ```kotlin
 @Test
@@ -1134,8 +1185,6 @@ fun `字段循环依赖 - singleton Bean 的字段循环依赖可正常解析`()
 }
 ```
 
-</details>
-
 完整测试代码见：`taboolib-ioc-example/src/test/kotlin/top/wcpe/ioc/example/ExamplePluginIoCTest.kt`
 
 运行测试：
@@ -1143,6 +1192,8 @@ fun `字段循环依赖 - singleton Bean 的字段循环依赖可正常解析`()
 ```bash
 ./gradlew :taboolib-ioc-example:test
 ```
+
+</details>
 
 ### 端到端起服验证（mc-testkit）
 
@@ -1163,6 +1214,10 @@ fun `字段循环依赖 - singleton Bean 的字段循环依赖可正常解析`()
 容器 API 的性能不只取决于你的用法，也取决于容器自身的热路径实现。为此 `test-v1_20` 模块内置了一套**基准 + 压力测试**（`top.wcpe.taboolib.ioc.test.v20.bench`），在**真实 Paper 服务端**里跑，全部指标只测**容器初始化完成之后的稳态性能**。
 
 ### 怎么跑
+
+<details>
+<summary><b>展开</b> · 把产物放进服务端 <code>plugins/</code> 后，两种触发方式</summary>
+
 
 ```bash
 ./gradlew :test-v1_20:jar      # 构建带基准的插件
@@ -1187,11 +1242,17 @@ IOC_BENCH_AUTORUN=1  IOC_BENCH_OUT=/path/result.json  ./start.sh
 | `IOC_BENCH_DELAY_MS` / `-Dioc.bench.delay` | 启用后延迟多久开跑（等服务器静下来） | `3000` |
 | `IOC_BENCH_SHUTDOWN` / `-Dioc.bench.shutdown` | 跑完自动关服 | 关闭 |
 
+</details>
+
 ### 实测结果
 
 测试环境：**WSL2 Debian / amd64 · Eclipse Temurin JDK 21.0.12.1 · 16 核 · Paper 1.20.1 build 196**，容器内 **13 个 Bean**，AOP 代理类为 `jdk.proxy3.$Proxy69`。原始数据见 [`docs/benchmark/ioc-benchmark-result.json`](docs/benchmark/ioc-benchmark-result.json)。
 
 #### 1. 单线程稳态吞吐（预热 + 3 轮取最优）
+
+<details>
+<summary><b>展开</b> · 数据表与结论</summary>
+
 
 | 容器 API | 吞吐 | 每次耗时 |
 |---|---|---|
@@ -1204,7 +1265,13 @@ IOC_BENCH_AUTORUN=1  IOC_BENCH_OUT=/path/result.json  ./start.sh
 
 ![单线程吞吐](docs/images/benchmark/01-throughput.png)
 
+</details>
+
 #### 2. 并发扩展性（`getBean(Class)`）
+
+<details>
+<summary><b>展开</b> · 数据表与结论</summary>
+
 
 | 线程数 | 吞吐 | 加速比 | 并行效率 |
 |---|---|---|---|
@@ -1216,7 +1283,13 @@ IOC_BENCH_AUTORUN=1  IOC_BENCH_OUT=/path/result.json  ./start.sh
 
 ![并发扩展性](docs/images/benchmark/02-concurrency.png)
 
+</details>
+
 #### 3. 延迟分位
+
+<details>
+<summary><b>展开</b> · 数据表与结论</summary>
+
 
 | 场景 | p50 | p90 | p99 | p99.9 | max |
 |---|---|---|---|---|---|
@@ -1225,7 +1298,13 @@ IOC_BENCH_AUTORUN=1  IOC_BENCH_OUT=/path/result.json  ./start.sh
 
 ![延迟分位](docs/images/benchmark/04-latency.png)
 
+</details>
+
 #### 4. 压力测试与内存
+
+<details>
+<summary><b>展开</b> · 8 线程 × 5 秒持续混合负载（<code>getBean</code> 70% /…</summary>
+
 
 8 线程 × 5 秒持续混合负载（`getBean` 70% / `containsBean` 20% / `getBeansOfType` 10%）：
 
@@ -1245,7 +1324,13 @@ IOC_BENCH_AUTORUN=1  IOC_BENCH_OUT=/path/result.json  ./start.sh
 
 左图对比很说明问题：同样 8 线程，**纯 `getBean` 能跑到 1.57 亿 ops/s，掺入分配型 API（`getBeansOfType` / `getBeanNames`）后掉到 6,443 万 ops/s（−59%）**——分配才是吞吐杀手。
 
+</details>
+
 #### 5. AOP 调用开销
+
+<details>
+<summary><b>展开</b> · 数据表与结论</summary>
+
 
 | 调用路径 | 每次耗时 | 相对 |
 |---|---|---|
@@ -1257,7 +1342,13 @@ IOC_BENCH_AUTORUN=1  IOC_BENCH_OUT=/path/result.json  ./start.sh
 
 该组用例的切面命中次数为 **6,500,000**（= 预热 50 万 + 3 轮 × 200 万），即**通知确实执行了**——注意这依赖被切 Bean **实现了接口**；具体类因只有 JDK 动态代理后端而会被跳过（见 [AOP 切面编程](#8-aop-切面编程) 与编译期 `aop-target-not-proxied` 规则）。
 
+</details>
+
 #### AOP 的开销花在哪、已经降到多少
+
+<details>
+<summary><b>展开</b> · 用同形态的离线拆解（<code>java docs/benchmark/AopCost.java</code>…</summary>
+
 
 用同形态的离线拆解（`java docs/benchmark/AopCost.java`，JDK 21，5M 次/轮取最优；干净 JVM，绝对值会低于真机）可以看出**大头不是「JDK 动态代理」本身**：
 
@@ -1281,7 +1372,13 @@ IOC_BENCH_AUTORUN=1  IOC_BENCH_OUT=/path/result.json  ./start.sh
 - **要「让具体类也能被切」，已经把路线换成编译期织入**：构建期把方法体改写为转发 —— 上表的「子类代理」形态说明**转发本身**只需 ≈ 基线 +1 ns，但**含 `@Around` 通知链时真机实测 63.5 ns/op**（与代理路径同量级，代价换来的是覆盖具体类且进程内无代理），见 [编译期织入](#编译期织入weavingtrue)。（CGLIB/ByteBuddy 式子类代理在本容器里不划算——Bean 走构造器注入、JDK 也没有 Objenesis，生成子类需要无参构造器，且开销与 JDK 代理同量级。）
 - 使用侧现在有三个手段：**高频方法加 `@NoAspect`**（方法级不参与切点匹配）、**整类加 `@NoAspect`**（连代理都不创建）、**`@WrapWith` 手写装饰器**（零额外开销，适合少量高频切点）。另外 `@Around(MethodInvocation)` 的签名决定了原始类型返回值必须装箱，若只做日志/审计可用 `@Before`/`@After`。
 
+</details>
+
 #### 类型索引缓存：`getByType()` 的每次调用分配
+
+<details>
+<summary><b>展开</b> · <code>BeanRegistry.getByType()</code> 处在 <code>getBean(Class)</code>…</summary>
+
 
 `BeanRegistry.getByType()` 处在 `getBean(Class)` 的最热路径上，原先的实现是：
 
@@ -1311,7 +1408,13 @@ IOC_BENCH_AUTORUN=1  IOC_BENCH_OUT=/path/result.json  ./start.sh
 | 3 个候选 | 23.6 | **2.7** | 88 B → **0 B** |
 | *（下限）仅 ConcurrentHashMap 查找* | — | 1.65 | — |
 
+</details>
+
 ### 从数据里读出什么
+
+<details>
+<summary><b>展开</b> · <code>containsBean</code> 是纯 map 查询（5.0 ns），而…</summary>
+
 
 - **`containsBean` 是纯 map 查询（5.0 ns），而 `getBean(Class)` 要 38.8 ns** —— 差额主要花在类型解析路径上：`BeanRegistry.getByType()` 原先**每次调用都做一次 `toList() + sortedBy()`**，加上 `isAssignableFrom` 校验。该索引现已改为缓存快照，真容器里 `getBean(Class)` 的分配从 **51.1 B/次 降到 3.1 B/次**（详见[类型索引缓存](#类型索引缓存getbytype-的每次调用分配)）。
   > 这 34 ns 中「类型解析占多少」**用 ns/op 是测不出来的**（计时噪声 ±15%），只能靠分配计数这类确定性指标来判定 —— 见同节的说明。
@@ -1320,7 +1423,13 @@ IOC_BENCH_AUTORUN=1  IOC_BENCH_OUT=/path/result.json  ./start.sh
 - **AOP 每次调用约 47 ns（19.4x）**，且**只对实现接口的 Bean 生效**——高频路径（如每 tick）应避免经代理调用；这也是 JDK 动态代理后端的能力边界，而非 bug（具体类改用编译期织入，见 [编译期织入](#编译期织入weavingtrue)）。
 - **零错误、内存无增长**：长时间高频取 Bean 不会造成容器侧状态累积。
 
+</details>
+
 ### 口径与边界（重要）
+
+<details>
+<summary><b>展开</b> · 计时用 <code>System.nanoTime()</code>，不是 JMH（无 fork…</summary>
+
 
 - 计时用 `System.nanoTime()`，**不是 JMH**（无 fork、无专门的死代码消除防护、无统计显著性检验），绝对值仅供**横向对比**（例如"取 Bean 比查名字慢几倍"），不宜当作绝对性能承诺。
 - 防 JIT 消除的做法：被调方法读 `@Volatile` 字段，累加结果写入 `@Volatile` 字段。
@@ -1331,7 +1440,13 @@ IOC_BENCH_AUTORUN=1  IOC_BENCH_OUT=/path/result.json  ./start.sh
 - **结论性数字以本轮为准**（本节表格与图表同源，均为 `docs/benchmark/ioc-benchmark-result.json`）；历史轮次只用于观察波动幅度，不要拿不同轮次的数字直接对比。AOP 代理调用在热路径优化后为 **47.1 ns**。
 - 结果图由 `python docs/benchmark/make_charts.py` 从结果 JSON 生成（需 `matplotlib`）。
 
+</details>
+
 ### 性能消耗算大吗？
+
+<details>
+<summary><b>展开</b> · 不算大。换算到服务端最关心的口径（1 tick = 50 ms 预算）</summary>
+
 
 **不算大。** 换算到服务端最关心的口径（1 tick = 50 ms 预算）：
 
@@ -1355,7 +1470,13 @@ IOC_BENCH_AUTORUN=1  IOC_BENCH_OUT=/path/result.json  ./start.sh
 2. **分配型枚举 API**（`getBeansOfType` / `getBeanNames`）每次新建集合，是压力期 GC 的主要来源，应在启动期取一次并缓存；
 3. **`getBean` 命中路径本身还有优化空间**（见上一节第 1 条），属于实现细节而非使用限制。
 
+</details>
+
 ### 优点与适用性
+
+<details>
+<summary><b>展开</b> · 优点（多数有上面的实测背书）</summary>
+
 
 **优点（多数有上面的实测背书）**
 
@@ -1378,6 +1499,8 @@ IOC_BENCH_AUTORUN=1  IOC_BENCH_OUT=/path/result.json  ./start.sh
 | 高频路径大量调用被切面代理的方法 | **谨慎**：每次约 110 ns，且只支持接口 Bean |
 
 **总体判断：实用性高，且当前性能不是门槛。** 需要接受的前置认知只有三条 —— AOP 后端目前只有 JDK 动态代理（具体类不会被代理，需为其抽取接口）、分配型枚举 API 别进热循环、容器暂未提供内置诊断 API（排查装配问题靠 debug 日志或 arthas 这类外部工具）。
+
+</details>
 
 ## 架构文档
 
