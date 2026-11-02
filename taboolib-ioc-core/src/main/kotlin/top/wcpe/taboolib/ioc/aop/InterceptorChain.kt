@@ -4,7 +4,7 @@ import top.wcpe.taboolib.ioc.bean.AdviceType
 import top.wcpe.taboolib.ioc.bean.Advisor
 import top.wcpe.taboolib.ioc.bean.MethodInvocation
 import top.wcpe.taboolib.ioc.bean.MethodInvocationChain
-import java.lang.reflect.InvocationTargetException
+import top.wcpe.taboolib.ioc.invoke.MethodInvokers
 import java.lang.reflect.Method
 
 /**
@@ -27,6 +27,14 @@ class InterceptorChain(
     private val afterReturningAdvisors = advisors.filter { it.adviceType == AdviceType.AFTER_RETURNING }
     private val afterThrowingAdvisors = advisors.filter { it.adviceType == AdviceType.AFTER_THROWING }
     private var aroundIndex = 0
+
+    /**
+     * 本类虽已标 `@Deprecated`，但作为**公开类**仍会被外部代码引用；
+     * 若继续用 `Method.invoke`，外部调用方就成了容器里唯一一条“异常会被包一层
+     * `InvocationTargetException`”的路径。统一走 [MethodInvokers] 后，
+     * 走不走本类，抛出的异常类型都一样。（句柄缓存就建在 [MethodInvokers] 里，
+     * 本类不需要再维护一层缓存。）
+     */
 
     /**
      * 执行拦截器链。
@@ -75,26 +83,20 @@ class InterceptorChain(
     override fun proceed(invocation: MethodInvocation): Any? {
         return if (aroundIndex < aroundAdvisors.size) {
             val advisor = aroundAdvisors[aroundIndex++]
-            advisor.adviceMethod.invoke(advisor.aspectInstance, invocation)
+            MethodInvokers.bindSingle(advisor.aspectInstance, advisor.adviceMethod).invoke(invocation)
         } else {
             invokeTarget()
         }
     }
 
-    private fun invokeTarget(): Any? {
-        try {
-            return method.invoke(target, *(args ?: emptyArray()))
-        } catch (e: InvocationTargetException) {
-            throw e.targetException
-        }
-    }
+    private fun invokeTarget(): Any? = MethodInvokers.bind(target, method).invoke(null, args)
 
     private fun invokeAdvice(advisor: Advisor) {
         if (advisor.adviceMethod.parameterCount == 0) {
-            advisor.adviceMethod.invoke(advisor.aspectInstance)
+            MethodInvokers.bindNone(advisor.aspectInstance, advisor.adviceMethod).invoke()
         } else {
             // 尝试传递目标方法参数
-            advisor.adviceMethod.invoke(advisor.aspectInstance, *(args ?: emptyArray()))
+            MethodInvokers.bind(advisor.aspectInstance, advisor.adviceMethod).invoke(null, args)
         }
     }
 
@@ -104,9 +106,9 @@ class InterceptorChain(
      */
     private fun invokeAfterReturning(advisor: Advisor, result: Any?) {
         if (advisor.adviceMethod.parameterCount == 0) {
-            advisor.adviceMethod.invoke(advisor.aspectInstance)
+            MethodInvokers.bindNone(advisor.aspectInstance, advisor.adviceMethod).invoke()
         } else {
-            advisor.adviceMethod.invoke(advisor.aspectInstance, result)
+            MethodInvokers.bindSingle(advisor.aspectInstance, advisor.adviceMethod).invoke(result)
         }
     }
 
@@ -116,9 +118,9 @@ class InterceptorChain(
      */
     private fun invokeAfterThrowing(advisor: Advisor, throwable: Throwable) {
         if (advisor.adviceMethod.parameterCount == 0) {
-            advisor.adviceMethod.invoke(advisor.aspectInstance)
+            MethodInvokers.bindNone(advisor.aspectInstance, advisor.adviceMethod).invoke()
         } else {
-            advisor.adviceMethod.invoke(advisor.aspectInstance, throwable)
+            MethodInvokers.bindSingle(advisor.aspectInstance, advisor.adviceMethod).invoke(throwable)
         }
     }
 }

@@ -12,6 +12,8 @@ import top.wcpe.taboolib.ioc.bean.BeanContainer
 import top.wcpe.taboolib.ioc.bean.BeanDefinition
 import top.wcpe.taboolib.ioc.condition.ConditionEvaluator
 import top.wcpe.taboolib.ioc.inject.ValueResolver
+import top.wcpe.taboolib.ioc.invoke.MethodInvokers
+import top.wcpe.taboolib.ioc.metadata.IocIndexReader
 import taboolib.common.Inject as TabooLibInject
 
 /**
@@ -61,7 +63,8 @@ internal fun getRunningClassesInJar(): List<Class<*>> {
     }
 
     val map = try {
-        method.invoke(null) as? Map<String, Any>
+        // 静态无参方法：走 unbound（静态会自动识别），且句柄只准备一次
+        MethodInvokers.unbound(method).invoke(null, null) as? Map<String, Any>
     } catch (e: Throwable) {
         warning("[IoC] getRunningClassMapInJar() 调用失败: ${e.message}，组件扫描已跳过，IoC 注入将不可用")
         return emptyList()
@@ -81,9 +84,12 @@ internal fun getRunningClassesInJar(): List<Class<*>> {
 
     val result = ArrayList<Class<*>>(map.size)
     var failed = 0
+    // 同一个转换方法作用于上千个 ReflexClass 对象：用**未绑定**句柄，接收者每次传入，
+    // 句柄只准备一次（以前是每次循环都走一次 Method.invoke）
+    val toClassInvoker = MethodInvokers.unbound(toClass)
     for (reflexClass in map.values) {
         try {
-            (toClass.invoke(reflexClass) as? Class<*>)?.let { result += it }
+            (toClassInvoker.invoke(reflexClass, null) as? Class<*>)?.let { result += it }
         } catch (e: Throwable) {
             // 单个类失败不影响整体（可能是平台缺失依赖）
             failed++
@@ -136,7 +142,19 @@ object ComponentVisitor : ClassVisitor(1) {
         debug("[IoC] 类加载完成，共 ${allClasses.size} 个类，耗时 ${"%.2f".format((System.nanoTime() - totalStart) / 1_000_000.0)}ms")
 
         val scanPackages = ComponentScanPackages.resolve(allClasses)
-        val candidateClasses = allClasses.filter { clazz ->
+        // 平台门控必须在包过滤**之后**、交给 ClassScanner **之前**：
+        // 官方原来的顺序是“先 scan、后按 @PlatformSide 判”，可 scan 本身就会因跨平台方法签名
+        // 抛 NoClassDefFoundError（ClassScanner 只需一次 declaredMethods），根本走不到判定那一步。
+        // 读注解只访问常量池、不解析签名，所以放在这里完全安全。
+        val platformClasses = allClasses.filter { clazz -> PlatformGate.isMatched(clazz) }
+        val skippedByPlatform = allClasses.size - platformClasses.size
+        if (skippedByPlatform > 0) {
+            debug(
+                "[IoC] 平台门控（${PlatformGate.currentPlatformName()}）跳过 $skippedByPlatform 个非本平台类型；" +
+                    "这一步拦下的正是会在 ClassScanner 里抛 NoClassDefFoundError 的跨平台组件",
+            )
+        }
+        val candidateClasses = platformClasses.filter { clazz ->
             ComponentScanPackages.matches(clazz, scanPackages)
         }
         debug("[IoC] 包过滤完成，候选 ${candidateClasses.size}/${allClasses.size} 个类")
@@ -147,6 +165,16 @@ object ComponentVisitor : ClassVisitor(1) {
 
         val conditionContext = BeanContainer.createConditionContext()
 
+        // 索引只读一次，全程复用；缺失则为 null，所有组件走反射回退路径。
+        val index = IocIndexReader.readFromClasspath()
+        // 用 println 而非 debug：这条直接决定“本次启动走索引还是走反射”，
+        // 出问题时必须一眼可见（之前用 debug，真机上根本看不到，排查时误以为是索引没生效）。
+        if (index != null) {
+            println("[IoC] 已加载构建期索引（${index.size} 个组件），本次扫描不会枚举任何成员")
+        } else {
+            println("[IoC] 未找到构建期索引，回退到反射扫描（慢，且会解析成员签名）")
+        }
+
         var scanned = 0
         var skippedByCondition = 0
         var scanTotalNs = 0L
@@ -156,9 +184,10 @@ object ComponentVisitor : ClassVisitor(1) {
         // ── 阶段一：注册不带 @ConditionalOnBean/@ConditionalOnMissingBean 的 Bean ──
         for (javaClass in candidateClasses) {
             val scanStart = System.nanoTime()
-            // A-P0-05：ConfigurationScanner.scan 内部对返回 void 的 @Bean 方法软降级（告警 + 跳过），
-            // 不再抛异常；因此这里无需 try/catch，scan 不会从 LOAD 阶段冒泡异常。
-            val definition = BeanContainer.getScanner().scan(javaClass)
+            // 有构建期索引就走索引（零成员枚举），否则回退到反射扫描。
+            // 索引命中时不调 ClassScanner：后者靠 declaredMethods/declaredFields 枚举成员，
+            // 单 jar 多平台下会解析到缺失的平台类型。
+            val definition = resolveDefinition(javaClass, index)
             scanTotalNs += System.nanoTime() - scanStart
             if (definition == null) continue
             if (BeanContainer.getRegistry().contains(definition.name)) {
@@ -305,6 +334,23 @@ object ComponentVisitor : ClassVisitor(1) {
         }
         return RegisterStats(registered, registerNs)
     }
+
+    /**
+     * 解析单个候选类的 BeanDefinition：索引优先，缺失时回退反射扫描。
+     *
+     * 索引命中时只需按索引里记好的名字精确查找成员（`getDeclaredField(name)` 等），
+     * **不调任何 `declaredXxx` 枚举**；索引缺失时才走老的 `ClassScanner.scan()`。
+     *
+     * 单个类出问题不得拖垮整条链：包一层 runCatching，失败就当作“不可扫描”。
+     */
+    private fun resolveDefinition(javaClass: Class<*>, index: top.wcpe.taboolib.ioc.metadata.IocIndex?): BeanDefinition? =
+        runCatching {
+            val indexed = index?.byClassName(javaClass.name)
+            if (indexed != null) IndexedBeanFactory.build(indexed, javaClass) else BeanContainer.getScanner().scan(javaClass)
+        }.getOrElse { error ->
+            warning("[IoC] 解析组件失败 ${javaClass.name}: ${error.javaClass.simpleName}:${error.message}，已跳过该类")
+            null
+        }
 
     /**
      * A-P1-09：记录已加载的 @PropertySource 路径，避免对同一路径重复 loadProperties + debug 噪音。

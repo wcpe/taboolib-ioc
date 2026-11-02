@@ -44,6 +44,124 @@
 - `InterceptorChain` 标记 `@Deprecated`：逻辑已被 `AopPlan` 取代（不再被容器使用，保留以兼容直接引用它的外部代码）
 - 内置 `BeanPostProcessor`（`@WrapWith`）由 `LifecycleManager` 自身持有，扫描路径与 `IocTestContext` 路径语义一致
 
+## [1.3.1] - 2026-11-03
+
+### 新增
+
+- **编译期元数据索引（运行期零成员枚举）**：组件发现从「运行期枚举成员」改为「读构建期索引」。
+
+  这是上面那条修复的**根治**：容错能保证「不崩」，但每次 `getDeclaredMethods()` 仍在做
+  一次可能失败的签名解析；索引则根本不去枚举。
+
+  - Gradle 插件在分析阶段把已有的 ASM 扫描结果落成 `META-INF/taboolib-ioc/index-v1.txt`
+    （纯文本、制表符分隔、带版本号，人手可读）；
+  - 运行期 `IocIndexReader` 读取后，由 `IndexedBeanFactory` 还原成 `BeanDefinition`，
+    全部改用**精确查找**：
+    ```
+    declaredMethods      → getDeclaredMethod(name, *paramTypes)
+    declaredFields       → getDeclaredField(name)
+    declaredConstructors → getDeclaredConstructor(*paramTypes)
+    ```
+  - **渐进接入**：索引缺失 / 版本不符 / 解析失败 → 自动回退到原有的 `ClassScanner` 反射路径；
+    构建期写索引失败也只告警、不影响诊断。因此可以逐工程灰度启用；
+  - 实测（ServerProbe）：索引 280 行（75 组件 / 125 字段注入点 / 79 生命周期方法，35.6 KB），
+    与静态诊断报告数据完全对应；
+  - 新增 `IocIndexFormat` / `IocIndex` / `IndexedClass` 等模型与 `IocIndexReader`。
+
+  已知限制（当前版本的取舍，均已在代码注释中标注）：索引不携带类级 `@Lazy` / `dependsOn` /
+  `isAspect`，这三项仍走原有判定。
+
+- **`MethodInvokers`：方法调用统一出口，生产代码零裸 `Method.invoke`**
+
+  改造前容器里有 25 处 `Method.invoke`，散落在 AOP、注入、生命周期、作用域、扫描器里。
+  它们各自处理「怎么调、怎么解包 `InvocationTargetException`、访问不到怎么办」，
+  必然各有各的偏差——最典型的是**同一个异常，走句柄路径与走反射路径抛出的类型不一样**：
+  目标方法解包了，通知方法没解包。于是业务代码的 `catch (MyException e)` 会静默失效：
+  不报错、不崩溃，只是行为悄悄变了。
+
+  - 新增 `top.wcpe.taboolib.ioc.invoke.MethodInvokers`，按调用形态提供五个工厂：
+    `bind`（接收者固定 + 实参数组）、`bindSingle`（单实参，热路径零数组分配）、
+    `bindNone`（无参）、`unbound`（接收者每次不同）、`static`（静态方法），
+    另加 `unboundByName`（织入路径按描述符取句柄）；
+  - **三级降级**：`privateLookupIn` + `unreflect`（JDK 9+，连 private 类/方法也能拿到）
+    → `MethodHandles.lookup()` + `unreflect` → `Method.invoke`；
+  - **句柄缓存是前提而非优化**：`unreflect` + `asSpreader` + `asType` 是重建句柄的重活，
+    每次都现做会比直接反射更慢。按 `Method` 缓存三种形态的句柄（未绑定 / 原生态 / 静态），
+    绑定接收者只是再 `bindTo` 一次；
+  - **异常语义统一**：反射兜底路径的 `InvocationTargetException` 统一解包为原始异常，
+    与 `MethodHandle` 的原生行为对齐；
+  - 生产代码 `Method.invoke` 从 25 处收敛到 1 处（只在本类内部兜底）。
+- **新增架构守卫规则：禁止裸 `Method.invoke`**
+
+  `ReflectionUsageRulesTest` 新增一条规则，与已有的「禁止裸 `declaredMethods`/`declaredFields`」并列，
+  违规直接让 `build` 变红。
+
+  **实现方式查字节码而不是查源码**——这一点是踩坑后的结论：第一版写成
+  「先找出声明为 `Method` 的标识符，再看它有没有 `.invoke(`」，用一个真实写法
+  `for (method in preDestroyMethods) { method.invoke(instance) }` 验证，**规则没报**：
+  循环变量没有显式类型标注，源码里根本看不出它是 `Method`。也就是说那种写法看着在守，
+  实际对最常见的形态（循环变量、类型推断、解构）全部漏报。
+  **一条从不触发的规则，与没有规则等价。**
+  现在改为字节级预筛（常量池里连 `java/lang/reflect/Method` 都没有就直接排除）
+  + `javap -c` 确认调用点，变量命名、循环写法、有无类型标注全部不影响。
+
+### 修复
+
+- **单 jar 多平台下 `NoClassDefFoundError` 中断整条注入链，导致插件 `onEnable` 自我禁用（严重）**
+
+  真机现场（ServerProbe × Bukkit 端）：`ComponentVisitor.scanAll()` → `ClassScanner.resolveInjectMethods`
+  → `clazz.declaredMethods` → JVM 解析方法签名时发现 `net.md_5.bungee.api.CommandSender` 不在
+  classpath → `NoClassDefFoundError` → 从 LOAD 阶段冒泡 → 后续组件全部未注册
+  → 依赖它们的 Bean 注入失败 → 插件启用失败。实测 64 个组件全灭。
+
+  根因是 `ClassScanner` 里 9 处 `declaredMethods` / `declaredFields` 裸调用**一处容错都没有**；
+  而同一 jar 内 `ObjectInjector` 与 `KotlinPropertyAnnotations` 对完全相同的失败模式
+  （单 jar 多端引用它平台类）早就各自写了 `catch (NoClassDefFoundError)`。
+  分散写 try/catch 的必然结果就是漏。
+
+  - 新增 `ReflectionAccess`（`scan` 包内）：反射访问的**唯一入口**，集中提供
+    `declaredMethods` / `declaredFields` / `declaredMethod`。只吞**类型解析类** Error
+    （`NoClassDefFoundError` / `TypeNotPresentException` / `GenericSignatureFormatError`）——
+    它们完全由“当前 classpath 缺类”决定，与业务类正确性无关；其余 `Throwable` 照旧抛出，
+    避免把真 bug 吞成沉默故障（这也是不用 `runCatching` 的原因）。
+  - 同一失败点只告警一次（真机上曾一次刷出上百行同样的错误）；
+  - **降级粒度是“注入点”而非“整个组件”**：`@Component` 在本平台仍然有效，该组件照旧注册，
+    仅签名不可解析的那些 `@Inject` 字段/方法被跳过（与 `ObjectInjector` 既有语义一致）；
+  - `ClassScanner` 9 处、`ConfigurationScanner` 8 处裸调用收敛到 `ReflectionAccess`；
+    后者还顺带把同一返回类型上**重复 6 次**的 `declaredMethods` 调用合并为一次。
+    后续再审计全库，又收敛了 12 处：`Injector`（5）、`BeanContainer`（3）、`AspectScanner`（2）、
+    `RefreshBeanScope`（1）、`LifecycleManager`（1）；`AspectScanner` 重复 2 次的调用合并为 1 次。
+
+- **`@PlatformSide` 判定时机太晚，导致平台隔离形同虚设**
+
+  官方顺序是“先把全部候选类交给 `ClassScanner.scan()`，再按 `@PlatformSide` 判定”。
+  可 `scan` 自己就会因跨平台签名抛 `NoClassDefFoundError`，根本走不到判定那一步——
+  单 jar 多端的核心约束因此失效。
+
+  - 新增 `PlatformGate`：`isMatched(clazz)` 只读注解（仅访问常量池，**不触发方法签名解析**），
+    在包过滤之后、交给 `ClassScanner` **之前**完成筛选；
+  - `ObjectInjector` 原有的私有门控改为委托 `PlatformGate.isMatched`，消除两份实现漂移
+    （历史上正是“注入侧有门控、扫描侧没有”造成了这个故障）。
+
+### 新增
+
+- **反射使用约束（架构守卫）**：`ReflectionUsageRulesTest` 把「反射只能经 `ReflectionAccess`」
+  从文档约定变为**构建期硬约束**——业务代码出现裸 `declaredMethods` / `declaredFields` 时
+  `./gradlew build`（CI 跑的就是它）直接失败。
+
+  这条规则不是拍脑袋加的：它上线后当场拓出 12 处我自己漏掉的裸反射（分布在 5 个文件），
+  而当时我已“确认修完了” `ClassScanner` 与 `ConfigurationScanner`——
+  正好实证了“分散写 try/catch 必然会在新增代码处漏掉”。
+
+  白名单（`ReflectionAccess` / `ComponentVisitor` / `KotlinPropertyAnnotations` / `ObjectInjector`）
+  必须逐条写明理由，另有一条测试防止白名单引用已不存在的文件（否则同名新文件会意外放行）。
+
+- `ReflectionAccess`、`PlatformGate`（均为 `scan` 包内的 internal 工具）；测试工具
+  `BrokenSignatureClassFixture`：编译后删除被引用类型，稳定复现“类可加载但 `declaredMethods` 抛
+  `NoClassDefFoundError`”的真实现场（普通源码无法表达，因为编译器要求被引用类型可解析）。
+- 回归用例：`ReflectionRobustnessTest`（5）、`PlatformGateTest`（4）、
+  `ReflectionUsageRulesTest`（2）；core 327 tests 全绿
+
 ## [1.3.0] - 2026-09-13
 
 ### 新增

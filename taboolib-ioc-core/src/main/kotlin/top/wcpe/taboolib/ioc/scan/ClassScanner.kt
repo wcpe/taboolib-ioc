@@ -173,9 +173,12 @@ class ClassScanner(
 
     /**
      * 解析需要注入的字段
+     *
+     * 经 [ReflectionAccess] 而非裸 `clazz.declaredFields`：单 jar 多平台时字段类型可能
+     * 引用其它平台的类，裸调会让 `NoClassDefFoundError` 冲出 LOAD 阶段、中断整条注入链。
      */
     private fun resolveInjectFields(clazz: Class<*>): List<InjectField> {
-        return clazz.declaredFields.mapNotNull { field ->
+        return ReflectionAccess.declaredFields(clazz).mapNotNull { field ->
             val inject = field.hasAnnotation(Inject::class.java)
             val resource = field.findAnnotation(Resource::class.java)
             val named = field.findAnnotation(Named::class.java)
@@ -204,9 +207,12 @@ class ClassScanner(
 
     /**
      * 解析需要注入的方法
+     *
+     * 这是当初 ServerProbe 真机故障的直接触发点：方法签名的参数/返回类型由 JVM 惰性解析，
+     * 引用缺失平台类时在此抛 `NoClassDefFoundError`。
      */
     private fun resolveInjectMethods(clazz: Class<*>): List<InjectMethod> {
-        return clazz.declaredMethods.filter { method ->
+        return ReflectionAccess.declaredMethods(clazz).filter { method ->
             !method.isSynthetic &&
                 !method.name.endsWith("\$annotations") &&
                 (
@@ -229,45 +235,48 @@ class ClassScanner(
 
     /**
      * 查找 @PostConstruct 方法
+     *
+     * 下面六个生命周期查找方法全部经 [ReflectionAccess]：它们同样依赖 `declaredMethods`，
+     * 曾经是 ServerProbe 真机上 `NoClassDefFoundError` 的第二、第三个触发点。
      */
     private fun findPostConstruct(clazz: Class<*>): java.lang.reflect.Method? {
-        return clazz.declaredMethods.firstOrNull { it.isAnnotationPresent(PostConstruct::class.java) }
+        return ReflectionAccess.declaredMethods(clazz).firstOrNull { it.isAnnotationPresent(PostConstruct::class.java) }
     }
 
     /**
      * 查找 @PostEnable 方法
      */
     private fun findPostEnable(clazz: Class<*>): java.lang.reflect.Method? {
-        return clazz.declaredMethods.firstOrNull { it.isAnnotationPresent(PostEnable::class.java) }
+        return ReflectionAccess.declaredMethods(clazz).firstOrNull { it.isAnnotationPresent(PostEnable::class.java) }
     }
 
     /**
      * 查找 @PreDestroy 方法
      */
     private fun findPreDestroy(clazz: Class<*>): java.lang.reflect.Method? {
-        return clazz.declaredMethods.firstOrNull { it.isAnnotationPresent(PreDestroy::class.java) }
+        return ReflectionAccess.declaredMethods(clazz).firstOrNull { it.isAnnotationPresent(PreDestroy::class.java) }
     }
 
     /** 查找所有 @PostConstruct 方法 */
     private fun findAllPostConstruct(clazz: Class<*>): List<java.lang.reflect.Method> {
-        return clazz.declaredMethods.filter { it.isAnnotationPresent(PostConstruct::class.java) }
+        return ReflectionAccess.declaredMethods(clazz).filter { it.isAnnotationPresent(PostConstruct::class.java) }
     }
 
     /** 查找所有 @PostEnable 方法 */
     private fun findAllPostEnable(clazz: Class<*>): List<java.lang.reflect.Method> {
-        return clazz.declaredMethods.filter { it.isAnnotationPresent(PostEnable::class.java) }
+        return ReflectionAccess.declaredMethods(clazz).filter { it.isAnnotationPresent(PostEnable::class.java) }
     }
 
     /** 查找所有 @PreDestroy 方法 */
     private fun findAllPreDestroy(clazz: Class<*>): List<java.lang.reflect.Method> {
-        return clazz.declaredMethods.filter { it.isAnnotationPresent(PreDestroy::class.java) }
+        return ReflectionAccess.declaredMethods(clazz).filter { it.isAnnotationPresent(PreDestroy::class.java) }
     }
 
     /**
      * 解析 @Value 字段
      */
     private fun resolveValueFields(clazz: Class<*>): List<ValueField> {
-        return clazz.declaredFields.mapNotNull { field ->
+        return ReflectionAccess.declaredFields(clazz).mapNotNull { field ->
             val value = field.getAnnotation(Value::class.java)
                 ?: field.findAnnotation(Value::class.java)
                 ?: return@mapNotNull null

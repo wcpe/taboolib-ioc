@@ -20,6 +20,8 @@ import top.wcpe.taboolib.ioc.cycle.CircularDependencyException
 import top.wcpe.taboolib.ioc.cycle.CycleDetector
 import top.wcpe.taboolib.ioc.cycle.CycleResolver
 import top.wcpe.taboolib.ioc.inject.Injector
+import top.wcpe.taboolib.ioc.invoke.MethodInvokers
+import top.wcpe.taboolib.ioc.scan.ReflectionAccess
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
 
@@ -282,7 +284,7 @@ class LifecycleManager(
             for (postEnable in methods) {
                 try {
                     val invokeStart = System.nanoTime()
-                    postEnable.invoke(instance)
+                    MethodInvokers.bindNone(instance, postEnable).invoke()
                     val invokeMs = (System.nanoTime() - invokeStart) / 1_000_000.0
                     debug("[IoC] @PostEnable 执行完成: $name.${postEnable.name}，耗时 ${"%.2f".format(invokeMs)}ms")
                 } catch (e: Exception) {
@@ -323,7 +325,7 @@ class LifecycleManager(
                 val methods = collectLifecycleMethods(definition, instance, PreDestroy::class.java)
                 for (preDestroy in methods) {
                     val destroyStart = System.nanoTime()
-                    preDestroy.invoke(instance)
+                    MethodInvokers.bindNone(instance, preDestroy).invoke()
                     val destroyMs = (System.nanoTime() - destroyStart) / 1_000_000.0
                     debug("[IoC] Bean 销毁完成: $name.${preDestroy.name}，耗时 ${"%.2f".format(destroyMs)}ms")
                 }
@@ -552,7 +554,7 @@ class LifecycleManager(
         if (actualClass == definition.type) return definedMethods
 
         // 补充扫描实际类型上的方法
-        val extraMethods = actualClass.declaredMethods.filter {
+        val extraMethods = ReflectionAccess.declaredMethods(actualClass).filter {
             it.isAnnotationPresent(annotationClass)
         }.filter { extra ->
             definedMethods.none { it.name == extra.name && it.parameterCount == extra.parameterCount }

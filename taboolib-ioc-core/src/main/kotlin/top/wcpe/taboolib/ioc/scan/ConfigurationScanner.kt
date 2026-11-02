@@ -27,7 +27,7 @@ object ConfigurationScanner {
             return emptyList()
         }
 
-        return configClass.declaredMethods
+        return ReflectionAccess.declaredMethods(configClass)
             .filter { it.isAnnotationPresent(Bean::class.java) }
             .mapNotNull { method ->
                 val beanAnnotation = method.getAnnotation(Bean::class.java)
@@ -53,23 +53,26 @@ object ConfigurationScanner {
                     )
                 }
 
-                // 扫描返回类型上的生命周期回调
-                val postConstruct = returnType.declaredMethods.firstOrNull {
+                // 扫描返回类型上的生命周期回调。
+                // 注意：这里只取一次 declaredMethods——原实现重复调了 6 次，
+                // 在大配置类上是六次无意义的签名解析，而且每一次都能撞上 NoClassDefFoundError。
+                val returnTypeMethods = ReflectionAccess.declaredMethods(returnType)
+                val postConstruct = returnTypeMethods.firstOrNull {
                     it.isAnnotationPresent(PostConstruct::class.java)
                 }
-                val postEnable = returnType.declaredMethods.firstOrNull {
+                val postEnable = returnTypeMethods.firstOrNull {
                     it.isAnnotationPresent(PostEnable::class.java)
                 }
-                val preDestroy = returnType.declaredMethods.firstOrNull {
+                val preDestroy = returnTypeMethods.firstOrNull {
                     it.isAnnotationPresent(PreDestroy::class.java)
                 }
-                val postConstructMethods = returnType.declaredMethods.filter {
+                val postConstructMethods = returnTypeMethods.filter {
                     it.isAnnotationPresent(PostConstruct::class.java)
                 }
-                val postEnableMethods = returnType.declaredMethods.filter {
+                val postEnableMethods = returnTypeMethods.filter {
                     it.isAnnotationPresent(PostEnable::class.java)
                 }
-                val preDestroyMethods = returnType.declaredMethods.filter {
+                val preDestroyMethods = returnTypeMethods.filter {
                     it.isAnnotationPresent(PreDestroy::class.java)
                 }
 
@@ -117,7 +120,7 @@ object ConfigurationScanner {
 
     /** 解析类上的 @Inject/@Resource 字段 */
     private fun resolveInjectFields(clazz: Class<*>): List<InjectField> {
-        return clazz.declaredFields.mapNotNull { field ->
+        return ReflectionAccess.declaredFields(clazz).mapNotNull { field ->
             val inject = field.hasAnnotation(Inject::class.java)
             val resource = field.findAnnotation(Resource::class.java)
             val named = field.findAnnotation(Named::class.java)
@@ -146,7 +149,7 @@ object ConfigurationScanner {
 
     /** 解析类上的 @Inject/@Resource 方法 */
     private fun resolveInjectMethods(clazz: Class<*>): List<InjectMethod> {
-        return clazz.declaredMethods.filter { method ->
+        return ReflectionAccess.declaredMethods(clazz).filter { method ->
             !method.isSynthetic &&
                 !method.name.endsWith("\$annotations") &&
                 (method.isAnnotationPresent(Inject::class.java) ||
@@ -167,7 +170,7 @@ object ConfigurationScanner {
 
     /** 解析类上的 @Value 字段 */
     private fun resolveValueFields(clazz: Class<*>): List<ValueField> {
-        return clazz.declaredFields.mapNotNull { field ->
+        return ReflectionAccess.declaredFields(clazz).mapNotNull { field ->
             val value = field.getAnnotation(Value::class.java)
                 ?: field.findAnnotation(Value::class.java)
                 ?: return@mapNotNull null

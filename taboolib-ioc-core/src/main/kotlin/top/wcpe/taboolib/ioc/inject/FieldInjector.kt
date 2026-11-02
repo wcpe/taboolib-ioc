@@ -6,6 +6,7 @@ import top.wcpe.taboolib.ioc.annotation.Inject
 import top.wcpe.taboolib.ioc.bean.BeanDefinition
 import top.wcpe.taboolib.ioc.bean.BeanNotOfRequiredTypeException
 import top.wcpe.taboolib.ioc.bean.BeanRegistry
+import top.wcpe.taboolib.ioc.invoke.MethodInvokers
 
 /**
  * 字段注入器 - 处理字段和方法的依赖注入
@@ -197,8 +198,9 @@ class FieldInjector(
                 continue
             }
 
-            method.isAccessible = true
-            method.invoke(instance, *resolvedArgs.toTypedArray())
+            // 方法注入是建单例时的冷路径，但统一走 MethodInvokers：
+            // 句柄化后不再每次反射解析访问权限，且抛出的异常形态与其它回调一致。
+            MethodInvokers.bind(instance, method).invoke(null, resolvedArgs.toTypedArray())
         }
     }
 

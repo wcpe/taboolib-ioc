@@ -3,6 +3,7 @@ package top.wcpe.taboolib.ioc.aop
 import taboolib.common.platform.function.warning
 import top.wcpe.taboolib.ioc.annotation.*
 import top.wcpe.taboolib.ioc.bean.*
+import top.wcpe.taboolib.ioc.scan.ReflectionAccess
 import java.lang.reflect.Method
 
 /**
@@ -35,12 +36,16 @@ object AspectScanner {
     fun scan(aspectInstance: Any, aspectClass: Class<*>): List<Advisor> {
         val advisors = mutableListOf<Advisor>()
 
+        // 只取一次 declaredMethods：原实现调了两次，等于两次签名解析，
+        // 而单 jar 多平台下跨平台签名会在这一步抛 NoClassDefFoundError。
+        val declaredMethods = ReflectionAccess.declaredMethods(aspectClass)
+
         // 收集 @Pointcut 定义，用于引用解析
-        val pointcutMethods = aspectClass.declaredMethods
+        val pointcutMethods = declaredMethods
             .filter { it.isAnnotationPresent(Pointcut::class.java) }
             .associate { it.name to it.getAnnotation(Pointcut::class.java).value }
 
-        for (method in aspectClass.declaredMethods) {
+        for (method in declaredMethods) {
             addAdvice(aspectInstance, aspectClass, method, pointcutMethods, advisors)
         }
 

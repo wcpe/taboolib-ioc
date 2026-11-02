@@ -5,6 +5,8 @@ import taboolib.common.platform.function.warning
 import top.wcpe.taboolib.ioc.annotation.*
 import top.wcpe.taboolib.ioc.bean.*
 import top.wcpe.taboolib.ioc.cycle.CycleResolver
+import top.wcpe.taboolib.ioc.invoke.MethodInvokers
+import top.wcpe.taboolib.ioc.scan.ReflectionAccess
 import top.wcpe.taboolib.ioc.util.KotlinPropertyAnnotations.findAnnotation
 import top.wcpe.taboolib.ioc.util.KotlinPropertyAnnotations.hasAnnotation
 
@@ -154,7 +156,9 @@ class Injector(
             )
 
         val args = resolveFactoryMethodArgs(definition)
-        val result = factoryMethod.invoke(factoryInstance, *args)
+        // 工厂方法只在建单例时调一次（冷路径），但同样走统一出口：
+        // 这样它抛的异常与生命周期回调、目标方法一样是原始异常，不会被 InvocationTargetException 包一层。
+        val result = MethodInvokers.bind(factoryInstance, factoryMethod).invoke(null, args)
         return result ?: throw IllegalStateException(
             "@Bean 方法 ${factoryInstance.javaClass.name}.${factoryMethod.name}() 返回了 null"
         )
@@ -273,7 +277,7 @@ class Injector(
         clazz: Class<*>,
         annotationClass: Class<out Annotation>
     ): List<java.lang.reflect.Method> {
-        return clazz.declaredMethods.filter { it.isAnnotationPresent(annotationClass) }
+        return ReflectionAccess.declaredMethods(clazz).filter { it.isAnnotationPresent(annotationClass) }
     }
 
     /**
@@ -293,28 +297,20 @@ class Injector(
      */
     fun invokePostConstruct(instance: Any, definition: BeanDefinition) {
         for (method in definition.postConstructMethods) {
-            try {
-                method.invoke(instance)
-            } catch (e: java.lang.reflect.InvocationTargetException) {
-                throw e.targetException ?: e
-            }
+            // 解包 InvocationTargetException 已由 MethodInvokers 统一完成，这里不再需要 try/catch
+            MethodInvokers.bindNone(instance, method).invoke()
         }
         // 补充扫描：@Bean 返回接口类型时，实际实例可能有额外的 @PostConstruct
         if (definition.isFactoryBean()) {
             val actualClass = instance.javaClass
             if (actualClass != definition.type) {
-                val extraMethods = actualClass.declaredMethods.filter {
+                val extraMethods = ReflectionAccess.declaredMethods(actualClass).filter {
                     it.isAnnotationPresent(PostConstruct::class.java)
                 }.filter { extra ->
                     definition.postConstructMethods.none { it.name == extra.name && it.parameterCount == extra.parameterCount }
                 }
                 for (method in extraMethods) {
-                    method.isAccessible = true
-                    try {
-                        method.invoke(instance)
-                    } catch (e: java.lang.reflect.InvocationTargetException) {
-                        throw e.targetException ?: e
-                    }
+                    MethodInvokers.bindNone(instance, method).invoke()
                 }
             }
         }
@@ -354,7 +350,7 @@ class Injector(
     // ── 运行时补充扫描辅助方法 ──
 
     private fun resolveInjectFields(clazz: Class<*>): List<InjectField> {
-        return clazz.declaredFields.mapNotNull { field ->
+        return ReflectionAccess.declaredFields(clazz).mapNotNull { field ->
             val inject = field.hasAnnotation(Inject::class.java)
             val resource = field.findAnnotation(Resource::class.java)
             if (!inject && resource == null) return@mapNotNull null
@@ -373,7 +369,7 @@ class Injector(
     }
 
     private fun resolveInjectMethods(clazz: Class<*>): List<InjectMethod> {
-        return clazz.declaredMethods.filter { m ->
+        return ReflectionAccess.declaredMethods(clazz).filter { m ->
             !m.isSynthetic && !m.name.endsWith("\$annotations") &&
                 (m.isAnnotationPresent(Inject::class.java) || m.isAnnotationPresent(Resource::class.java))
         }.map { m ->
@@ -391,7 +387,7 @@ class Injector(
     }
 
     private fun resolveValueFields(clazz: Class<*>): List<ValueField> {
-        return clazz.declaredFields.mapNotNull { field ->
+        return ReflectionAccess.declaredFields(clazz).mapNotNull { field ->
             val value = field.getAnnotation(Value::class.java)
                 ?: field.findAnnotation(Value::class.java)
                 ?: return@mapNotNull null

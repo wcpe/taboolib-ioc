@@ -3,7 +3,6 @@ package top.wcpe.taboolib.ioc.inject
 import taboolib.common.LifeCycle
 import taboolib.common.platform.Awake
 import taboolib.common.platform.Platform
-import taboolib.common.platform.PlatformSide
 import taboolib.common.platform.function.debug
 import taboolib.common.platform.function.registerLifeCycleTask
 import taboolib.common.platform.function.warning
@@ -12,6 +11,7 @@ import top.wcpe.taboolib.ioc.annotation.Named
 import top.wcpe.taboolib.ioc.annotation.Resource
 import top.wcpe.taboolib.ioc.annotation.Value
 import top.wcpe.taboolib.ioc.bean.BeanContainer
+import top.wcpe.taboolib.ioc.scan.PlatformGate
 import top.wcpe.taboolib.ioc.util.KotlinPropertyAnnotations.findAnnotation
 import top.wcpe.taboolib.ioc.util.KotlinPropertyAnnotations.hasAnnotation
 import java.util.concurrent.ConcurrentHashMap
@@ -71,23 +71,12 @@ object ObjectInjector {
      * 平台门控：宿主类标了 @PlatformSide 且其平台集合不含当前运行平台时返回 false（应跳过收集）；
      * 未标 @PlatformSide 视为全平台，返回 true。
      *
-     * 必要性：本注入器经 [top.wcpe.taboolib.ioc.scan.getRunningClassesInJar] 直接读 TabooLib 的
-     * runningClassMapInJar，刻意绕过 TabooLib 逐类 ClassVisitor（避免包名含 ".taboolib." 被误判为
-     * 内部类而跳过），因而丢失了 TabooLib 自带的 @PlatformSide 过滤——错误平台的宿主（如 Bukkit 上
-     * 标 @PlatformSide(BUNGEE) 的事件监听器）若被收集，注入时反射其 declaredMethods 会解析跨平台类
-     * 入参（如 Bungee PostLoginEvent），当前平台缺失即抛 NoClassDefFoundError、崩掉整个插件 enable。
-     * 在收集源头按平台跳过即根治；读注解只访问常量池、不解析方法签名，故安全。注入路径仍保留对
-     * NoClassDefFoundError 的防御性捕获，兜底未标注解却引用缺失类的情形。
+     * 实现已收敛到 [PlatformGate]：同一判定在扫描（`ComponentVisitor`）与注入（本类）两处都要用。
+     * 两处各写一份的历史后果是——本类有门控、扫描侧没有，于是 Bukkit 端在**扫描阶段**就把
+     * Bungee 组件拉进 `ClassScanner`，`declaredMethods` 一解析跨平台签名即抛 NoClassDefFoundError，
+     * 整条注入链连同插件 enable 一起崩掉（ServerProbe 真机故障根因）。
      */
-    private fun isPlatformMatched(clazz: Class<*>): Boolean {
-        return try {
-            val side = clazz.getAnnotation(PlatformSide::class.java) ?: return true
-            side.value.contains(Platform.CURRENT)
-        } catch (e: Throwable) {
-            // 读注解异常不擅自跳过，交由注入路径的防御性捕获兜底。
-            true
-        }
-    }
+    private fun isPlatformMatched(clazz: Class<*>): Boolean = PlatformGate.isMatched(clazz)
 
     /**
      * 在容器初始化后自动注入 object 类的字段

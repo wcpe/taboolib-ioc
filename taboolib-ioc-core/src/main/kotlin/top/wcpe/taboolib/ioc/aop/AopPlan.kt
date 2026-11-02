@@ -4,10 +4,7 @@ import top.wcpe.taboolib.ioc.bean.AdviceType
 import top.wcpe.taboolib.ioc.bean.Advisor
 import top.wcpe.taboolib.ioc.bean.MethodInvocation
 import top.wcpe.taboolib.ioc.bean.MethodInvocationChain
-import java.lang.invoke.MethodHandle
-import java.lang.invoke.MethodHandles
-import java.lang.invoke.MethodType
-import java.lang.reflect.InvocationTargetException
+import top.wcpe.taboolib.ioc.invoke.MethodInvokers
 import java.lang.reflect.Method
 import java.util.ArrayDeque
 
@@ -37,68 +34,64 @@ internal fun interface TargetInvoker {
 /**
  * 通知与目标方法调用的**预热工厂**。
  *
- * 优先使用 `MethodHandle`（零反射）；遇到无法 unreflect 的情况（非 public 类/方法等）
- * 自动回退到 `Method.invoke`，保证与旧实现完全一致的兜底行为。
+ * 句柄获取、访问权限降级与异常解包全部下沉到 [MethodInvokers]——本对象只负责
+ * 「把通知的语义形状（单参数 / 无参 / 按目标形参展开）映射到对应的调用器形态」。
+ * 改造前这里自带一份 `Method.invoke` 兜底，与 [InterceptorChain]、注入器各写一份，
+ * 三处对 `InvocationTargetException` 的处理各不相同；现在只有一处。
  */
 internal object AopInvokers {
-
-    private val LOOKUP: MethodHandles.Lookup = MethodHandles.lookup()
-    private val OBJECT = Any::class.java
-    private val ARGS = Array<Any?>::class.java
-    private val EMPTY_ARGS = arrayOfNulls<Any?>(0)
 
     fun prepareAdvice(advisor: Advisor): AdviceInvoker {
         val method = advisor.adviceMethod
         val instance = advisor.aspectInstance
         val count = method.parameterCount
-        val type = advisor.adviceType
-        return try {
-            val bound = LOOKUP.unreflect(method).bindTo(instance)
-            when (type) {
-                AdviceType.AROUND -> {
-                    val h = bound.asType(MethodType.methodType(OBJECT, MethodInvocation::class.java))
-                    AdviceInvoker { payload -> h.invoke(payload) }
+        return when (advisor.adviceType) {
+            // @Around 收的是 MethodInvocation，恒为单参数——用单参数句柄，热路径不分配实参数组
+            AdviceType.AROUND -> {
+                val invoker = MethodInvokers.bindSingle(instance, method)
+                AdviceInvoker { payload -> invoker.invoke(payload) }
+            }
+
+            // @Before / @After 收目标方法的实参数组
+            AdviceType.BEFORE, AdviceType.AFTER -> if (count == 0) {
+                val invoker = MethodInvokers.bindNone(instance, method)
+                AdviceInvoker { invoker.invoke() }
+            } else {
+                val invoker = MethodInvokers.bind(instance, method)
+                AdviceInvoker { payload -> invoker.invoke(null, payload as Array<out Any?>?) }
+            }
+
+            // @AfterReturning / @AfterThrowing 收返回值或异常对象
+            AdviceType.AFTER_RETURNING, AdviceType.AFTER_THROWING -> when (count) {
+                0 -> {
+                    val invoker = MethodInvokers.bindNone(instance, method)
+                    AdviceInvoker { invoker.invoke() }
                 }
 
-                AdviceType.BEFORE, AdviceType.AFTER -> if (count == 0) {
-                    val h = bound.asType(MethodType.methodType(OBJECT))
-                    AdviceInvoker { _ -> h.invoke() }
-                } else {
-                    val h = bound.asSpreader(ARGS, count).asType(MethodType.methodType(OBJECT, ARGS))
-                    AdviceInvoker { payload -> h.invoke(payload ?: EMPTY_ARGS) }
+                1 -> {
+                    val invoker = MethodInvokers.bindSingle(instance, method)
+                    AdviceInvoker { payload -> invoker.invoke(payload) }
                 }
 
-                AdviceType.AFTER_RETURNING, AdviceType.AFTER_THROWING -> when (count) {
-                    0 -> {
-                        val h = bound.asType(MethodType.methodType(OBJECT))
-                        AdviceInvoker { _ -> h.invoke() }
-                    }
-
-                    1 -> {
-                        val h = bound.asType(MethodType.methodType(OBJECT, OBJECT))
-                        AdviceInvoker { payload -> h.invoke(payload) }
-                    }
-
-                    // 多参数签名在扫描期已被拒绝，这里仅作兜底（保持旧行为）
-                    else -> reflectiveAdvice(advisor)
+                // 多参数签名在扫描期已被拒绝（AspectScanner 强制 ≤ 1）。
+                // 旧实现是 `method.invoke(instance, payload)` —— 把 payload 当**单个实参**传，
+                // 于是个数不对时反射抛 IllegalArgumentException。
+                // 这里刻意用 bindSingle 而不是 bind：bindSingle 在 parameterCount != 1 时
+                // 自动降级到反射的写法（同样单实参），仍能抛出与改造前一致的异常。
+                // 改成 bind（数组展开）会让 payload 被强转成 Array 而抛 ClassCastException，
+                // 异常类型变了，上层按 IllegalArgumentException 做的容错就会失效。
+                else -> {
+                    val invoker = MethodInvokers.bindSingle(instance, method)
+                    AdviceInvoker { payload -> invoker.invoke(payload) }
                 }
             }
-        } catch (t: Throwable) {
-            reflectiveAdvice(advisor)
         }
     }
 
     /** 代理路径：接收者绑定进句柄。 */
     fun prepareTarget(target: Any, method: Method): TargetInvoker {
-        return try {
-            val h = LOOKUP.unreflect(method)
-                .bindTo(target)
-                .asSpreader(ARGS, method.parameterCount)
-                .asType(MethodType.methodType(OBJECT, ARGS))
-            TargetInvoker { _, args -> h.invoke(args ?: EMPTY_ARGS) }
-        } catch (t: Throwable) {
-            reflectiveTarget(target, method)
-        }
+        val invoker = MethodInvokers.bind(target, method)
+        return TargetInvoker { _, args -> invoker.invoke(null, args) }
     }
 
     /**
@@ -109,70 +102,8 @@ internal object AopInvokers {
      * @param descriptor JVM 方法描述符，如 `(I)I`
      */
     fun prepareUnboundTarget(owner: Class<*>, name: String, descriptor: String): TargetInvoker {
-        return try {
-            val type = MethodType.fromMethodDescriptorString(descriptor, owner.classLoader)
-            val h = LOOKUP.findVirtual(owner, name, type)
-                .asSpreader(ARGS, type.parameterCount())
-                .asType(MethodType.methodType(OBJECT, OBJECT, ARGS))
-            TargetInvoker { target, args -> h.invoke(target, args ?: EMPTY_ARGS) }
-        } catch (t: Throwable) {
-            reflectiveUnboundTarget(owner, name, descriptor)
-        }
-    }
-
-    /** 反射兜底：与改造前 `InterceptorChain` 的调用方式逐字对齐。 */
-    private fun reflectiveAdvice(advisor: Advisor): AdviceInvoker {
-        val method = advisor.adviceMethod
-        val instance = advisor.aspectInstance
-        val count = method.parameterCount
-        return when (advisor.adviceType) {
-            AdviceType.AROUND -> AdviceInvoker { payload -> method.invoke(instance, payload) }
-
-            AdviceType.BEFORE, AdviceType.AFTER -> AdviceInvoker { payload ->
-                if (count == 0) {
-                    method.invoke(instance)
-                } else {
-                    method.invoke(instance, *(payload as Array<out Any?>? ?: EMPTY_ARGS))
-                }
-            }
-
-            AdviceType.AFTER_RETURNING, AdviceType.AFTER_THROWING -> AdviceInvoker { payload ->
-                if (count == 0) method.invoke(instance) else method.invoke(instance, payload)
-            }
-        }
-    }
-
-    /** 反射兜底：目标方法，并按旧语义拆掉 [InvocationTargetException]。 */
-    private fun reflectiveTarget(target: Any, method: Method): TargetInvoker {
-        return TargetInvoker { _, args ->
-            try {
-                method.invoke(target, *(args ?: EMPTY_ARGS))
-            } catch (e: InvocationTargetException) {
-                throw e.targetException
-            }
-        }
-    }
-
-    /** 反射兜底：织入路径的原始方法体。 */
-    private fun reflectiveUnboundTarget(owner: Class<*>, name: String, descriptor: String): TargetInvoker {
-        val method = runCatching {
-            MethodType.fromMethodDescriptorString(descriptor, owner.classLoader)
-            owner.getDeclaredMethod(
-                name,
-                *MethodType.fromMethodDescriptorString(descriptor, owner.classLoader).parameterArray()
-            )
-        }.getOrNull()
-        return TargetInvoker { target, args ->
-            if (method == null) {
-                throw IllegalStateException("[IoC] 无法定位织入的原始方法 $name$descriptor (${owner.name})")
-            }
-            method.isAccessible = true
-            try {
-                method.invoke(target, *(args ?: EMPTY_ARGS))
-            } catch (e: InvocationTargetException) {
-                throw e.targetException
-            }
-        }
+        val invoker = MethodInvokers.unboundByName(owner, name, descriptor)
+        return TargetInvoker { target, args -> invoker.invoke(target, args) }
     }
 }
 

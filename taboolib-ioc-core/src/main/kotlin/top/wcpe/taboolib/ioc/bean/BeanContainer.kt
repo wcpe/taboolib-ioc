@@ -17,6 +17,7 @@ import top.wcpe.taboolib.ioc.inject.ValueResolver
 import top.wcpe.taboolib.ioc.lifecycle.EventBus
 import top.wcpe.taboolib.ioc.lifecycle.LifecycleManager
 import top.wcpe.taboolib.ioc.scan.ClassScanner
+import top.wcpe.taboolib.ioc.scan.ReflectionAccess
 import top.wcpe.taboolib.ioc.scope.RefreshBeanScope
 import top.wcpe.taboolib.ioc.scope.ThreadBeanScope
 import java.util.concurrent.ConcurrentHashMap
@@ -258,15 +259,15 @@ object BeanContainer {
         val valueFields = scanner.scanValueFields(clazz)
         
         // 扫描生命周期方法
-        val postConstructMethods = clazz.declaredMethods.filter {
+        val postConstructMethods = ReflectionAccess.declaredMethods(clazz).filter {
             it.isAnnotationPresent(top.wcpe.taboolib.ioc.annotation.PostConstruct::class.java)
         }.onEach { it.isAccessible = true }
         
-        val postEnableMethods = clazz.declaredMethods.filter {
+        val postEnableMethods = ReflectionAccess.declaredMethods(clazz).filter {
             it.isAnnotationPresent(top.wcpe.taboolib.ioc.annotation.PostEnable::class.java)
         }.onEach { it.isAccessible = true }
         
-        val preDestroyMethods = clazz.declaredMethods.filter {
+        val preDestroyMethods = ReflectionAccess.declaredMethods(clazz).filter {
             it.isAnnotationPresent(top.wcpe.taboolib.ioc.annotation.PreDestroy::class.java)
         }.onEach { it.isAccessible = true }
         

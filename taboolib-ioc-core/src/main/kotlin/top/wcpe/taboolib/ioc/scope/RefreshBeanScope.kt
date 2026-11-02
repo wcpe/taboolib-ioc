@@ -4,6 +4,8 @@ import top.wcpe.taboolib.ioc.annotation.PreDestroy
 import top.wcpe.taboolib.ioc.bean.BeanDefinition
 import top.wcpe.taboolib.ioc.bean.BeanRegistry
 import top.wcpe.taboolib.ioc.bean.BeanScope
+import top.wcpe.taboolib.ioc.invoke.MethodInvokers
+import top.wcpe.taboolib.ioc.scan.ReflectionAccess
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -57,7 +59,7 @@ class RefreshBeanScope(
         // 调用 @PreDestroy 方法
         for (method in preDestroyMethods) {
             try {
-                method.invoke(instance)
+                MethodInvokers.bindNone(instance, method).invoke()
             } catch (e: Exception) {
                 // 记录错误但继续销毁流程
                 System.err.println("[RefreshBeanScope] @PreDestroy 执行失败: $name.${method.name} - ${e.message}")
@@ -83,7 +85,7 @@ class RefreshBeanScope(
         if (actualClass == definition.type) return definedMethods
 
         // 补充扫描实际类型上的 @PreDestroy 方法
-        val extraMethods = actualClass.declaredMethods.filter {
+        val extraMethods = ReflectionAccess.declaredMethods(actualClass).filter {
             it.isAnnotationPresent(PreDestroy::class.java)
         }.filter { extra ->
             // 避免重复

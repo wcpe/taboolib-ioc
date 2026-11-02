@@ -2,6 +2,8 @@ package top.wcpe.taboolib.ioc.inject
 
 import taboolib.common.platform.function.debug
 import taboolib.common.platform.function.warning
+import top.wcpe.taboolib.ioc.invoke.MethodInvoker
+import top.wcpe.taboolib.ioc.invoke.MethodInvokers
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
@@ -67,6 +69,14 @@ object LazyProxyFactory {
         private var resolved = false
         private var target: Any? = null
 
+        /**
+         * 方法 → 预热调用器（未绑定接收者：解析前还不知道真实实例）。
+         *
+         * 用 `ConcurrentHashMap` 而不是普通 map：代理实例会被多线程调用（玩家主线程 +
+         * 异步任务），首次并发调用时不能重复准备句柄。
+         */
+        private val invokers = java.util.concurrent.ConcurrentHashMap<Method, MethodInvoker>()
+
         override fun invoke(proxy: Any, method: Method, args: Array<out Any>?): Any? {
             // Object 契约：稳定、不随解析状态翻转
             when (method.name) {
@@ -82,11 +92,8 @@ object LazyProxyFactory {
             val instance = resolveTarget()
                 ?: throw IllegalStateException("@Lazy 延迟注入失败: 无法解析 ${type.name} 的 Bean 实例")
 
-            return if (args != null) {
-                method.invoke(instance, *args)
-            } else {
-                method.invoke(instance)
-            }
+            return invokers.computeIfAbsent(method) { MethodInvokers.unbound(it) }
+                .invoke(instance, args)
         }
 
         @Synchronized
