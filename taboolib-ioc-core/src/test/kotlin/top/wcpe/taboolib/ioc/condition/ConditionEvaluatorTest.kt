@@ -4,8 +4,31 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import top.wcpe.taboolib.ioc.IocTestContext
 import top.wcpe.taboolib.ioc.annotation.*
+import top.wcpe.taboolib.ioc.bean.BeanContainer
 
 class ConditionEvaluatorTest {
+
+    @ConditionalOnClass("top.wcpe.taboolib.ioc.bean.BeanContainer")
+    private class RequiresPrivateIoc
+
+    @ConditionalOnMissingClass("top.wcpe.taboolib.ioc.bean.BeanContainer")
+    private class MissingPrivateIoc
+
+    @Test
+    fun `条件评估应忽略看不到私有 IOC 的线程上下文加载器`() {
+        val thread = Thread.currentThread()
+        val previous = thread.contextClassLoader
+        // 模拟服务端线程：只能看到引导类，看不到当前插件的私有 IOC。
+        thread.contextClassLoader = object : ClassLoader(null) {}
+        try {
+            val context = BeanContainer.createConditionContext()
+            assertSame(BeanContainer::class.java.classLoader, context.getClassLoader())
+            assertFalse(ConditionEvaluator.shouldSkipOnScan(RequiresPrivateIoc::class.java, context))
+            assertTrue(ConditionEvaluator.shouldSkipOnScan(MissingPrivateIoc::class.java, context))
+        } finally {
+            thread.contextClassLoader = previous
+        }
+    }
 
     @Test
     fun `ConditionalOnClass should register when class exists`() {

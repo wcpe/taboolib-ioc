@@ -170,7 +170,7 @@ object ComponentVisitor : ClassVisitor(1) {
         // 用 println 而非 debug：这条直接决定“本次启动走索引还是走反射”，
         // 出问题时必须一眼可见（之前用 debug，真机上根本看不到，排查时误以为是索引没生效）。
         if (index != null) {
-            println("[IoC] 已加载构建期索引（${index.size} 个组件），本次扫描不会枚举任何成员")
+            println("[IoC] 已加载构建期索引（${index.size} 个组件），缺少构造器信息时按需回退")
         } else {
             println("[IoC] 未找到构建期索引，回退到反射扫描（慢，且会解析成员签名）")
         }
@@ -288,7 +288,11 @@ object ComponentVisitor : ClassVisitor(1) {
         if (propertySource != null) {
             for (path in propertySource.value) {
                 if (loadedPaths.add(path)) {
-                    ValueResolver.loadProperties(path)
+                    // 配置资源属于配置类所在的插件，不能用可能被宿主或其他插件设置的 TCCL。
+                    val classLoader = javaClass.classLoader
+                        ?: ValueResolver::class.java.classLoader
+                        ?: ClassLoader.getSystemClassLoader()
+                    ValueResolver.loadProperties(path, classLoader)
                     debug("[IoC] 加载配置文件: $path")
                 }
             }

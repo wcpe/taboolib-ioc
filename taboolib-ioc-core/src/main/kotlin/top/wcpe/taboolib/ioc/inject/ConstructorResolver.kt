@@ -3,6 +3,9 @@ package top.wcpe.taboolib.ioc.inject
 import taboolib.common.platform.function.debug
 import taboolib.common.platform.function.warning
 import top.wcpe.taboolib.ioc.annotation.Inject
+import top.wcpe.taboolib.ioc.annotation.Lazy
+import top.wcpe.taboolib.ioc.bean.ConstructorQualifierResolver
+import top.wcpe.taboolib.ioc.bean.InjectParameter
 import java.lang.reflect.Constructor
 
 /**
@@ -90,3 +93,13 @@ class ConstructorResolver {
         return selected
     }
 }
+
+/** 反射扫描、旧索引和多构造器回退共用同一套参数解析规则。 */
+internal fun resolveConstructorParameters(constructor: Constructor<*>): List<InjectParameter> =
+    constructor.parameters.mapIndexed { index, parameter ->
+        InjectParameter(
+            type = parameter.type,
+            nameQualifier = ConstructorQualifierResolver.resolve(constructor, index),
+            lazy = parameter.getAnnotation(Lazy::class.java)?.value == true
+        )
+    }

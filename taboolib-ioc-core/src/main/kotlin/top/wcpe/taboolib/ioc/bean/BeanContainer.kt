@@ -469,10 +469,18 @@ object BeanContainer {
 
     internal fun getScanner(): ClassScanner = scanner
 
+    /**
+     * 创建条件评估上下文。
+     *
+     * 条件里的类名必须由私有 IOC 运行时的定义加载器解析，不能优先读取线程上下文加载器：
+     * Bukkit/Bungee/Velocity 的线程可能携带服务端或另一个插件的 TCCL，导致同名类被
+     * 错误判定为存在或缺失。保留无参签名，兼容已有反射调用。
+     */
     internal fun createConditionContext(): ConditionContext {
+        val definitionClassLoader = BeanContainer::class.java.classLoader
+            ?: ClassLoader.getSystemClassLoader()
         return object : ConditionContext {
-            override fun getClassLoader(): ClassLoader =
-                Thread.currentThread().contextClassLoader ?: BeanContainer::class.java.classLoader
+            override fun getClassLoader(): ClassLoader = definitionClassLoader
 
             override fun containsBeanDefinition(name: String): Boolean =
                 registry.contains(name)

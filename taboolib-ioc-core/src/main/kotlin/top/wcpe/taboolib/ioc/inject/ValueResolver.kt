@@ -27,7 +27,12 @@ object ValueResolver {
      * @param path classpath 相对路径
      * @param classLoader 用于加载资源的 ClassLoader
      */
-    fun loadProperties(path: String, classLoader: ClassLoader = Thread.currentThread().contextClassLoader) {
+    fun loadProperties(
+        path: String,
+        classLoader: ClassLoader = ValueResolver::class.java.classLoader ?: ClassLoader.getSystemClassLoader(),
+    ) {
+        // 默认使用 ValueResolver 的定义加载器；TCCL 可能属于服务端或另一个插件，不能作为
+        // 当前插件的资源边界。需要读取其他边界时由调用方显式传入目标类的 classLoader。
         val inputStream: InputStream? = classLoader.getResourceAsStream(path)
         if (inputStream == null) {
             warning("[IoC] 配置文件未找到: $path")
