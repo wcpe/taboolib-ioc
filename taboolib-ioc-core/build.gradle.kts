@@ -16,6 +16,7 @@ dependencies {
 
     // 测试依赖
     testImplementation("org.junit.jupiter:junit-jupiter-api:5.8.1")
+    testImplementation("org.ow2.asm:asm:9.8")
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.8.1")
 }
 

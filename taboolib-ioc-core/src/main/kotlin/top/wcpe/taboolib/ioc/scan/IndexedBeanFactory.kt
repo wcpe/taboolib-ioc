@@ -6,6 +6,8 @@ import top.wcpe.taboolib.ioc.bean.InjectField
 import top.wcpe.taboolib.ioc.bean.InjectMethod
 import top.wcpe.taboolib.ioc.bean.InjectParameter
 import top.wcpe.taboolib.ioc.bean.ValueField
+import top.wcpe.taboolib.ioc.inject.ConstructorResolver
+import top.wcpe.taboolib.ioc.inject.resolveConstructorParameters
 import top.wcpe.taboolib.ioc.metadata.IndexedClass
 import top.wcpe.taboolib.ioc.metadata.IndexedLifecycle
 import top.wcpe.taboolib.ioc.metadata.IocIndexFormat
@@ -18,7 +20,7 @@ import java.lang.reflect.Method
  *
  * ## 这是“零扫描”的核心
  *
- * 整个类**没有任何成员枚举**：不调 `getDeclaredMethods()` / `getDeclaredFields()` /
+ * 构造器记录完整时**不枚举成员**：不调 `getDeclaredMethods()` / `getDeclaredFields()` /
  * `getDeclaredConstructors()`。全部改为按索引里已经写好的**名字与参数类型**去精确查找：
  *
  * ```
@@ -58,12 +60,16 @@ internal object IndexedBeanFactory {
         val constructor = resolveConstructor(indexed, type)
         val injectFields = indexed.fields.mapNotNull { resolveField(type, it) }
         val injectMethods = indexed.methods.mapNotNull { resolveMethod(type, it) }
-        val constructorParameters = indexed.constructorParams.map {
-            InjectParameter(
-                type = loadClass(it.typeName) ?: Any::class.java,
-                nameQualifier = it.qualifier,
-                lazy = it.lazy,
-            )
+        // 旧索引可能只写组件，或只写构造器签名。注册前补齐依赖，保证排序和注入使用相同的参数。
+        val types = constructor.parameterTypes
+        val params = indexed.constructorParams
+        val complete = params.size == types.size && params.indices.all { i ->
+            params[i].index == i && loadClass(params[i].typeName) == types[i]
+        }
+        val constructorParameters = if (complete) {
+            params.mapIndexed { i, param -> InjectParameter(types[i], param.qualifier, param.lazy) }
+        } else {
+            resolveConstructorParameters(constructor)
         }
         val postConstructMethods = resolveLifecycle(indexed, type, IocIndexFormat.Lifecycle.POST_CONSTRUCT)
         val postEnableMethods = resolveLifecycle(indexed, type, IocIndexFormat.Lifecycle.POST_ENABLE)
@@ -138,13 +144,8 @@ internal object IndexedBeanFactory {
         )
     }
 
-    /**
-     * 按索引给定的参数类型精确取构造器，**不枚举** `declaredConstructors`。
-     *
-     * 优先级与 [top.wcpe.taboolib.ioc.inject.ConstructorResolver] 一致：
-     * `@Inject` 标注者优先，其次无参，最后唯一候选。全部信息来自索引，运行期只做一次精确查找。
-     */
-    private fun resolveConstructor(indexed: IndexedClass, type: Class<*>): Constructor<*>? {
+    /** 完整索引精确查找，旧索引缺失或签名过期时才按反射扫描规则选择构造器。 */
+    private fun resolveConstructor(indexed: IndexedClass, type: Class<*>): Constructor<*> {
         val candidates = indexed.constructors.sortedWith(
             // 与 ConstructorResolver 同口径：参数多者优先（便于解析依赖），@Inject 优先
             compareByDescending<top.wcpe.taboolib.ioc.metadata.IndexedConstructor> { it.isInjectAnnotated }
@@ -155,8 +156,8 @@ internal object IndexedBeanFactory {
             runCatching { type.getDeclaredConstructor(*parameterTypes.toTypedArray()) }
                 .getOrNull()?.let { return it }
         }
-        // 索引里没记录构造器（旧索引 / 手工拼的）→ 退回无参构造器
-        return runCatching { type.getDeclaredConstructor() }.getOrNull()
+        // 不能直接取无参构造器，否则会跳过同时存在的 @Inject 构造器。
+        return ConstructorResolver().resolve(type)
     }
 
     /** 按名字精确取字段。 */

@@ -3,6 +3,7 @@ package top.wcpe.taboolib.ioc.scan
 import top.wcpe.taboolib.ioc.annotation.*
 import top.wcpe.taboolib.ioc.bean.*
 import top.wcpe.taboolib.ioc.inject.ConstructorResolver
+import top.wcpe.taboolib.ioc.inject.resolveConstructorParameters
 import top.wcpe.taboolib.ioc.util.KotlinPropertyAnnotations.findAnnotation
 import top.wcpe.taboolib.ioc.util.KotlinPropertyAnnotations.hasAnnotation
 
@@ -129,25 +130,6 @@ class ClassScanner(
             return BeanScopes.REFRESH
         }
         return BeanScopes.normalize(clazz.getAnnotation(Scope::class.java)?.value)
-    }
-
-    /**
-     * 解析构造函数参数依赖。
-     */
-    private fun resolveConstructorParameters(constructor: java.lang.reflect.Constructor<*>): List<InjectParameter> {
-        if (constructor.parameterCount == 0) {
-            return emptyList()
-        }
-
-        return constructor.parameterTypes.mapIndexed { index, type ->
-            val lazy = constructor.parameters.getOrNull(index)
-                ?.getAnnotation(Lazy::class.java)?.value == true
-            InjectParameter(
-                type = type,
-                nameQualifier = ConstructorQualifierResolver.resolve(constructor, index),
-                lazy = lazy
-            )
-        }
     }
 
     /**

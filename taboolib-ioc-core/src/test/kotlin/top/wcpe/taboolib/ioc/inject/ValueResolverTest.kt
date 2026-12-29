@@ -3,6 +3,8 @@ package top.wcpe.taboolib.ioc.inject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 
 class ValueResolverTest {
 
@@ -112,6 +114,30 @@ class ValueResolverTest {
         ValueResolver.loadProperties("test-config.properties")
         assertEquals("hello-from-file", ValueResolver.resolve("\${app.greeting}", String::class.java))
         assertEquals("1.0.0", ValueResolver.resolve("\${app.version}", String::class.java))
+    }
+
+    @Test
+    fun `同名配置资源不受其他插件的线程上下文加载器影响`() {
+        val previous = Thread.currentThread().contextClassLoader
+        val foreignPluginLoader = object : ClassLoader(previous) {
+            override fun getResourceAsStream(name: String): InputStream? {
+                if (name == "test-config.properties") {
+                    return ByteArrayInputStream(
+                        "app.greeting=from-other-plugin\napp.version=9.9.9\n".toByteArray(),
+                    )
+                }
+                return super.getResourceAsStream(name)
+            }
+        }
+        Thread.currentThread().contextClassLoader = foreignPluginLoader
+        try {
+            // 两个插件使用同一路径时，当前 IOC 的定义加载器必须胜过另一个插件的 TCCL。
+            ValueResolver.loadProperties("test-config.properties")
+            assertEquals("hello-from-file", ValueResolver.resolve("\${app.greeting}", String::class.java))
+            assertEquals("1.0.0", ValueResolver.resolve("\${app.version}", String::class.java))
+        } finally {
+            Thread.currentThread().contextClassLoader = previous
+        }
     }
 
     @Test

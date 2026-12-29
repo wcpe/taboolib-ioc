@@ -42,9 +42,6 @@ class Injector(
         if (definition.isFactoryBean()) {
             return instantiateByFactory(definition)
         }
-        val constructor = definition.constructor
-            ?: throw IllegalStateException("BeanDefinition '${definition.name}' 缺少构造函数且不是工厂 Bean")
-
         // 多 @Inject 构造器：实例化期按确定性顺序逐个尝试解析，避免静态期选择的退化
         val injectConstructors = definition.type.declaredConstructors
             .filter { it.isAnnotationPresent(Inject::class.java) }
@@ -52,7 +49,10 @@ class Injector(
             return instantiateWithFallback(definition, injectConstructors)
         }
 
-        val constructorArgs = resolveConstructorArgs(definition)
+        // 兼容直接提供的不完整定义。工厂方法在入口已单独处理。
+        val constructor = definition.constructor
+            ?: ConstructorResolver().resolve(definition.type).apply { isAccessible = true }
+        val constructorArgs = resolveConstructorArgsFor(definition, constructor)
         return constructor.newInstance(*constructorArgs)
     }
 
@@ -72,6 +72,7 @@ class Injector(
         for ((index, candidate) in ordered.withIndex()) {
             try {
                 val args = resolveConstructorArgsFor(definition, candidate)
+                candidate.isAccessible = true
                 val instance = candidate.newInstance(*args)
                 if (index > 0) {
                     warning(
@@ -96,41 +97,6 @@ class Injector(
                 "${ordered.size} 个候选：\n${failures.joinToString("\n")}\n" +
                 "请确保至少一个 @Inject 构造函数的依赖可被解析，或显式只保留一个 @Inject 构造函数。"
         )
-    }
-
-    /**
-     * 解析指定构造器的实参（供多 @Inject 构造器回退尝试使用）。
-     *
-     * 与 [resolveConstructorArgs] 语义一致：`@Lazy` 参数创建延迟代理，其余立即解析；
-     * 非 Lazy 参数解析为 null 时抛 [BeanInstantiationException]。
-     */
-    private fun resolveConstructorArgsFor(
-        definition: BeanDefinition,
-        constructor: java.lang.reflect.Constructor<*>
-    ): Array<Any?> {
-        if (constructor.parameterCount == 0) {
-            return emptyArray()
-        }
-        return constructor.parameterTypes.mapIndexed { index, type ->
-            val qualifier = ConstructorQualifierResolver.resolve(constructor, index)
-            val lazy = constructor.parameters.getOrNull(index)
-                ?.getAnnotation(Lazy::class.java)?.value == true
-            val resolved = if (lazy) {
-                fieldInjector.resolveLazyDependency(type, qualifier)
-            } else {
-                beanProvider(type, qualifier)
-            }
-            if (resolved == null && !lazy) {
-                throw BeanInstantiationException.missingConstructorParameter(
-                    beanName = definition.name,
-                    beanType = definition.type,
-                    parameterIndex = index,
-                    parameterType = type,
-                    nameQualifier = qualifier
-                )
-            }
-            resolved
-        }.toTypedArray()
     }
 
     /**
@@ -316,16 +282,19 @@ class Injector(
         }
     }
 
-    /**
-     * 解析构造函数参数。
-     * 对标记了 @Lazy 的参数创建延迟代理，其余立即解析。
-     */
-    private fun resolveConstructorArgs(definition: BeanDefinition): Array<Any?> {
-        if (definition.constructorParameters.isEmpty()) {
-            return emptyArray()
+    /** 保留已登记的限定名和懒加载标记，替代构造器则按自身签名重新解析。 */
+    private fun resolveConstructorArgsFor(
+        definition: BeanDefinition,
+        constructor: java.lang.reflect.Constructor<*>
+    ): Array<Any?> {
+        val parameters = if (constructor == definition.constructor &&
+            definition.constructorParameters.size == constructor.parameterCount
+        ) {
+            definition.constructorParameters
+        } else {
+            resolveConstructorParameters(constructor)
         }
-
-        return definition.constructorParameters.mapIndexed { index, parameter ->
+        return parameters.mapIndexed { index, parameter ->
             val resolved = if (parameter.lazy) {
                 fieldInjector.resolveLazyDependency(parameter.type, parameter.nameQualifier)
             } else {
