@@ -55,13 +55,17 @@ subprojects {
         }
     }
 
+    // 相同标签重新构建时，避免归档时间与文件顺序改变正式构件的摘要。
+    tasks.withType<Jar>().configureEach {
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
+    }
 
     publishing {
         repositories {
             maven {
                 credentials {
                     // 优先读取 WCPE_MAVEN_USERNAME/PASSWORD；回退旧名 username/password 保持向后兼容。
-                    // 旧名那对值对 maven-releases 的 PUT 返回 401，只有 WCPE_MAVEN_* 返回 201。
                     username = (project.findProperty("WCPE_MAVEN_USERNAME")
                         ?: project.findProperty("username"))?.toString() ?: ""
                     password = (project.findProperty("WCPE_MAVEN_PASSWORD")
