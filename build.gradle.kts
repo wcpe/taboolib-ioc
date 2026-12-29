@@ -55,10 +55,12 @@ subprojects {
         }
     }
 
-    // 相同标签重新构建时，避免归档时间与文件顺序改变正式构件的摘要。
+    // 相同标签重新构建时，避免时间、条目顺序和本机权限掩码改变正式构件的摘要。
     tasks.withType<Jar>().configureEach {
         isPreserveFileTimestamps = false
         isReproducibleFileOrder = true
+        filePermissions { unix("644") }
+        dirPermissions { unix("755") }
     }
 
     publishing {
