@@ -7,6 +7,10 @@
 
 ## [未发布]
 
+### 修复
+
+- 组件记录存在时，注入字段被截断或生命周期记录缺失可能导致依赖未初始化、服务未注册。现在对照当前类的成员声明检查 v1 索引，失配时只对受影响的组件回退反射，完整组件仍按索引解析。
+
 ### 新增
 
 - **编译期 AOP 织入（可选，默认关闭）**：配套 Gradle 插件新增 `taboolibIoc { weaving(true) }` 开关与 `weaveTaboolibIocAop` 任务（挂在 `jar` / `assemble` / `build` / `taboolibMainTask` 之前）。开启后被切点命中的 public 实例方法在**构建期**被改写为转发到 `AopWeavingRuntime`，原方法体搬到合成方法 `xxx$ioc$original`：

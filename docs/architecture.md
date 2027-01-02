@@ -139,9 +139,11 @@ sequenceDiagram
 
 1. 从 `runningClassMapInJar` 加载 Jar 内所有类
 2. 解析 `@ComponentScan` 注解，确定扫描包范围（`ComponentScanPackages.resolve`）
-3. 按包名过滤候选类（`ComponentScanPackages.matches`）
+3. 先用 `PlatformGate` 筛选平台，再按包名过滤候选类（`ComponentScanPackages.matches`）
 4. 阶段一扫描：
-   - 对每个候选类调用 `ClassScanner.scan()` 生成 `BeanDefinition`
+   - 对每个候选类调用 `ClassScanner.scanWithIndex()`。v1 组件条目没有成员总数，单独删除一行仍可通过文本解析。通过定义类读取 class 资源，核对运行时可见的注入字段、注入方法、值字段及生命周期声明，检查缺项、重复、阶段和签名。值字段在 v1 中只按字段名核对。
+   - 完整条目沿用 `IndexedBeanFactory` 精确解析成员。资源不可读、结构不符或解析丢失成员时，仅对该类调用 `ClassScanner.scan()`，其他类继续使用索引。核对过程不枚举反射成员，不主动解析无关注解值和平台类型。读取类文件会增加启动 I/O。
+   - 本检查只验证成员结构，不为限定名、表达式或其它注解参数提供一致性保证。保留构造器、平台过滤及反射降级的既有行为，发行前仍需检查最终构件。
    - 评估类级条件注解（`@ConditionalOnClass`、`@ConditionalOnMissingClass`、`@ConditionalOnProperty`、`@Conditional`）
    - 带 `@ConditionalOnBean` / `@ConditionalOnMissingBean` 的延迟到阶段二
    - 通过条件的注册到 `BeanRegistry`

@@ -342,15 +342,15 @@ object ComponentVisitor : ClassVisitor(1) {
     /**
      * 解析单个候选类的 BeanDefinition：索引优先，缺失时回退反射扫描。
      *
-     * 索引命中时只需按索引里记好的名字精确查找成员（`getDeclaredField(name)` 等），
-     * **不调任何 `declaredXxx` 枚举**；索引缺失时才走老的 `ClassScanner.scan()`。
+     * 核对字节码中的成员声明后，再按索引里的名字精确查找成员，
+     * **不调任何 `declaredXxx` 枚举**；索引缺失、损坏或无法核对时才走 `ClassScanner.scan()`。
      *
      * 单个类出问题不得拖垮整条链：包一层 runCatching，失败就当作“不可扫描”。
      */
     private fun resolveDefinition(javaClass: Class<*>, index: top.wcpe.taboolib.ioc.metadata.IocIndex?): BeanDefinition? =
         runCatching {
             val indexed = index?.byClassName(javaClass.name)
-            if (indexed != null) IndexedBeanFactory.build(indexed, javaClass) else BeanContainer.getScanner().scan(javaClass)
+            BeanContainer.getScanner().scanWithIndex(javaClass, indexed)
         }.getOrElse { error ->
             warning("[IoC] 解析组件失败 ${javaClass.name}: ${error.javaClass.simpleName}:${error.message}，已跳过该类")
             null
